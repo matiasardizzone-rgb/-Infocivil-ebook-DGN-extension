@@ -524,13 +524,98 @@ async function abrirExpediente(cid) {
 // índice, que ya hace lo mismo con más información (título completo,
 // fecha) y siempre visible.
 const idxList = document.getElementById('idxList');
+
+// Filtros por tipo de actuación (se combinan con el buscador de texto).
+// Varios activos a la vez = "o" (ESCRITO o DESPACHO). DEO y DEOX son tipos
+// distintos: se comparan como palabra entera para que DEO no atrape a DEOX.
+const FILTROS_TIPO = [
+  { clave: 'ESCRITO', re: /ESCRITO/ },
+  { clave: 'DESPACHO', re: /DESPACHO/ },
+  { clave: 'NOTIFICACION', re: /NOTIFICACION/ },
+  { clave: 'SENTENCIA', re: /SENTENCIA/ },
+  { clave: 'DEO', re: /\bDEO\b/ },
+  { clave: 'DEOX', re: /\bDEOX\b/ },
+];
+const filtrosActivos = new Set();
+const normalizarTipo = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+const idxFiltros = document.getElementById('idxFiltros');
+
+function construirFiltrosTipo() {
+  idxFiltros.innerHTML = '';
+  FILTROS_TIPO.forEach(f => {
+    const cant = docsDb.filter(d => f.re.test(normalizarTipo(d.tipo))).length;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'filtro-chip';
+    b.dataset.clave = f.clave;
+    b.disabled = !cant;
+    b.innerHTML = esc(f.clave) + '<span class="n">' + cant + '</span>';
+    b.title = cant ? 'Mostrar solo las actuaciones de tipo ' + f.clave : 'No hay actuaciones de este tipo';
+    b.addEventListener('click', () => {
+      if (filtrosActivos.has(f.clave)) filtrosActivos.delete(f.clave); else filtrosActivos.add(f.clave);
+      b.classList.toggle('on', filtrosActivos.has(f.clave));
+      aplicarFiltrosIndice();
+    });
+    idxFiltros.appendChild(b);
+  });
+}
+
+// Texto del buscador + tipos elegidos: una actuación se muestra si cumple los dos.
+// El texto se busca en número, tipo, título y fecha, y TAMBIÉN dentro del contenido
+// de la actuación (la primera vez se lee el texto de las fojas, igual que en 🔎 Buscar).
+let tokenFiltroIndice = 0;
+async function aplicarFiltrosIndice() {
+  const token = ++tokenFiltroIndice;
+  const cid = expActivo && expActivo.cid;
+  const q = document.getElementById('idxSearch').value.trim().toLowerCase();
+  const activos = FILTROS_TIPO.filter(f => filtrosActivos.has(f.clave));
+  const cuentaEl = document.getElementById('idxCount');
+  const sufijo = ' actuaciones · ' + pages.length + ' fojas';
+
+  // di → cantidad de fojas de esa actuación donde aparece el texto
+  const enContenido = new Map();
+  if (normalizarConsulta(q).length >= 2 && docsDb.length) {
+    if (!textosPorDoc) cuentaEl.textContent = '⏳ Leyendo el texto (solo la primera vez)…';
+    let textos;
+    try { textos = await asegurarTextos(); } catch (err) { textos = null; }
+    if (token !== tokenFiltroIndice || !expActivo || expActivo.cid !== cid) return; // llegó otra tecla o se cambió de expediente
+    if (textos) {
+      const paginas = pagesAsc.map(pg => ({ di: pg.di, p: pg.p, texto: textos[pg.di] ? textos[pg.di][pg.p - 1] : '' }));
+      const r = buscarEnPaginas(paginas, q, { maxFojas: Infinity });
+      r.resultados.forEach(x => enContenido.set(x.di, (enContenido.get(x.di) || 0) + 1));
+    }
+  }
+
+  let visibles = 0;
+  document.querySelectorAll('.index-item').forEach(it => {
+    const di = +it.dataset.di;
+    const okTexto = !q || it.dataset.buscar.includes(q) || enContenido.has(di);
+    const okTipo = !activos.length || activos.some(f => f.re.test(it.dataset.tipoNorm));
+    const mostrar = okTexto && okTipo;
+    it.classList.toggle('filtrado', !mostrar);
+    if (mostrar) visibles++;
+    // Aviso "aparece en N fojas" solo cuando el texto está en el contenido y no en el título.
+    let hit = it.querySelector('.index-hits');
+    const n = q && !it.dataset.buscar.includes(q) ? (enContenido.get(di) || 0) : 0;
+    if (n) {
+      if (!hit) { hit = document.createElement('div'); hit.className = 'index-hits'; it.querySelector('.index-body').appendChild(hit); }
+      hit.textContent = '🔎 en ' + n + ' foja' + (n !== 1 ? 's' : '');
+    } else if (hit) hit.remove();
+  });
+  cuentaEl.textContent = (q || activos.length ? visibles + ' de ' + docsDb.length : docsDb.length) + sufijo;
+}
+let temporizadorIdx = null;
+
 function buildIndex() {
   idxList.innerHTML = '';
+  filtrosActivos.clear();
+  construirFiltrosTipo();
   document.getElementById('idxCount').textContent = docsDb.length + ' actuaciones · ' + pages.length + ' fojas';
   docsDb.forEach((d, di) => {
     const it = document.createElement('div');
     it.className = 'index-item' + (d.esHistorica ? ' hist' : '');
     it.dataset.di = di;
+    it.dataset.tipoNorm = normalizarTipo(d.tipo);
     it.dataset.buscar = (String(di + 1) + ' ' + (d.tipo || '') + ' ' + (d.titulo || '') + ' ' + (d.fecha || '')).toLowerCase();
     it.innerHTML = `<span class="index-num">${String(di + 1).padStart(3, '0')}</span>` +
       `<div class="index-body">` +
@@ -545,11 +630,9 @@ function buildIndex() {
 
 // Buscador del índice: filtra por número, tipo, título o fecha a medida
 // que se escribe — no hace falta salir del índice ni pasar de página.
-document.getElementById('idxSearch').addEventListener('input', function () {
-  const q = this.value.trim().toLowerCase();
-  document.querySelectorAll('.index-item').forEach(it => {
-    it.classList.toggle('filtrado', !!q && !it.dataset.buscar.includes(q));
-  });
+document.getElementById('idxSearch').addEventListener('input', () => {
+  clearTimeout(temporizadorIdx);
+  temporizadorIdx = setTimeout(aplicarFiltrosIndice, 350);
 });
 
 // ─────────────────────────── FIRMA ELECTRÓNICA ───────────────────────────

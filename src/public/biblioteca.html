@@ -345,6 +345,14 @@
   .index-item.on{background:rgba(30,168,168,.09);border-left-color:var(--accent)}
   .index-item.hist.on{background:#fff3d1;border-left-color:var(--gold)}
   .index-item.filtrado{display:none}
+  .index-filtros{padding:0 18px 10px;display:flex;flex-wrap:wrap;gap:6px;flex-shrink:0}
+  .filtro-chip{font:600 10.5px 'IBM Plex Mono',monospace;letter-spacing:.02em;padding:3px 9px;border-radius:999px;
+    border:1px solid var(--paper-shadow);background:transparent;color:var(--cover-navy);cursor:pointer}
+  .filtro-chip:hover:not(:disabled){border-color:var(--accent)}
+  .filtro-chip.on{background:var(--cover-navy);border-color:var(--cover-navy);color:#fff}
+  .index-hits{font:600 10px 'IBM Plex Mono',monospace;color:var(--accent);margin-top:2px}
+  .filtro-chip:disabled{opacity:.4;cursor:default}
+  .filtro-chip .n{font-weight:400;opacity:.75;margin-left:3px}
   .index-num{font-family:'IBM Plex Mono',monospace;font-size:10.5px;font-weight:600;color:var(--ink-soft);min-width:24px;flex-shrink:0}
   .index-body{min-width:0}
   .index-tipo{font-weight:700;color:var(--ink);text-transform:uppercase;font-size:11px}
@@ -518,6 +526,7 @@
       <button class="index-close" id="idxClose" title="Angostar el panel">✕</button>
     </div>
     <div class="index-search"><input id="idxSearch" type="text" placeholder="Buscar en el índice..."></div>
+    <div class="index-filtros" id="idxFiltros" role="group" aria-label="Filtrar por tipo de actuación"></div>
     <div class="index-list" id="idxList"></div>
   </div>
 
@@ -540,7 +549,7 @@
       <div class="escudo">⚖️</div>
       <div class="titles">
         <div class="t1">Infocivil Ebook DGN</div>
-        <div class="t2">Defensoría General de la Nación</div>
+        <div class="t2">Defensoría General de la Nación · <span data-version-ext title="Versión instalada de la extensión"></span></div>
       </div>
       <div class="page-badge" id="counter">fs. — / —</div>
 
