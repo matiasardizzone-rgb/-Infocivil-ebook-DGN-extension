@@ -49,7 +49,7 @@ conStorageListo(20, () => chrome.storage.local.get('indiceGrid', (res) => {
     // Tipo solo (p. ej. "001. ESCRITO AGREGADO") — la descripción va
     // aparte, con su propia etiqueta "Detalle:", no mezclada en una sola
     // línea (lo que se perdía antes cuando tituloCorto las combinaba).
-    titulo.textContent = e.numLabel + '. ' + (e.tipo || e.tituloCorto);
+    titulo.textContent = (e.numLabel ? e.numLabel + ' · ' : '') + (e.tipo || e.tituloCorto);
     info.appendChild(titulo);
 
     if (e.descripcion) {

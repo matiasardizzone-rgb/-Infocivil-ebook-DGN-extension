@@ -5,7 +5,7 @@
 #
 # Toma los archivos versionados en git (no lo que haya suelto en la carpeta, como
 # ZIP viejos o pruebas), con su contenido actual,
-# deja afuera tests/, docs/ y tools/, y escribe los ZIP en ..\paquetes\:
+# solo _locales/, icons/, src/ y vendor/ (más el manifest), y escribe los ZIP en ..\paquetes\:
 #   infocivil-ebook-dgn-<versión>-chrome.zip   (Chrome Web Store y Edge Add-ons)
 #   infocivil-ebook-dgn-<versión>-firefox.zip  (addons.mozilla.org)
 #
@@ -34,7 +34,9 @@ $version = ($textoManifest | ConvertFrom-Json).version
 $pendientes = git -C $raiz status --porcelain
 if ($pendientes) { Write-Warning 'Hay cambios sin commitear: se empaquetan tal como están en la carpeta. Conviene commitear antes de publicar.' }
 
-$archivos = git -C $raiz ls-files | Where-Object { $_ -notmatch '^(tests|docs|tools)/' -and $_ -ne 'manifest.json' }
+# Solo lo que es parte de la extensión: cualquier otro archivo de la raíz
+# (README, .gitattributes, scripts de prueba) queda afuera.
+$archivos = git -C $raiz ls-files | Where-Object { $_ -match '^(_locales|icons|src|vendor)/' }
 
 function Nuevo-Paquete([string]$nombre, [string]$manifest) {
   $ruta = Join-Path $salida $nombre

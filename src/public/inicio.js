@@ -13,6 +13,9 @@ instalarCaptura('inicio');
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('vendor/pdf.worker.min.js');
 import * as db from '../lib/db.js';
+import { textoFojas } from '../lib/fojas.js';
+import { generarMarkdown, nombresDeArchivo } from '../lib/markdown.js';
+import { instalarLimite, opcionesLimite, resumenLimite, archivosMarkdown } from './md-limite.js';
 
 const $ = id => document.getElementById(id);
 let puerto = null;
@@ -227,6 +230,7 @@ async function mostrarExpediente() {
   document.querySelectorAll('[data-formato]').forEach(b => { b.disabled = false; b.title = ''; });
 
   renderVinculados();
+  renderIntervinientes();
 }
 
 // Aviso "mostrando la versión guardada" con botón de actualizar in situ —
@@ -314,6 +318,134 @@ function renderVinculados() {
   }
 }
 
+// Partes, letrados y fiscales (solapa "Intervinientes" del SCW), con el
+// I.E.J. en verde (domicilio electrónico constituido) o en rojo
+// ("NO CONSTITUIDO"), igual que en el SCW. Cada parte y sus letrados van
+// con el color de su rol (actora, demandada, citada, mediador, fiscalía…):
+// los mismos de Infocivil Ebook Lex100 (src/lib/partes.js, copiado tal cual
+// de esa extensión para que coincidan). Plegado de entrada: el resumen dice
+// cuántos hay y cuántos letrados no tienen domicilio constituido.
+function renderIntervinientes() {
+  const seccion = $('seccionIntervinientes');
+  const cont = $('listaIntervinientes');
+  cont.innerHTML = '';
+  const datos = exp.intervinientes;
+  const partes = (datos && datos.partes) || [];
+  const fiscales = (datos && datos.fiscales) || [];
+  seccion.hidden = !partes.length && !fiscales.length;
+  if (seccion.hidden) return;
+
+  const el = (tag, clase, texto) => {
+    const e = document.createElement(tag);
+    if (clase) e.className = clase;
+    if (texto != null) e.textContent = texto;
+    return e;
+  };
+  const celdaIEJ = (texto, constituido) => el('td',
+    'iej ' + (constituido === true ? 'iej--si' : constituido === false ? 'iej--no' : ''), texto || '');
+
+  let sinConstituir = 0;
+  const contar = p => { if (p.constituido === false) sinConstituir++; };
+
+  // Color por rol (mismo clasificador que Lex100). Si partes.js no cargó,
+  // la tabla sale igual, sin colores.
+  // El clasificador recibe todas las partes (en el orden de Intervinientes)
+  // para que, si hay varias del mismo rol (dos demandados…), cada una tenga
+  // su tono, igual que en el índice del libro y en Lex100.
+  const P = globalThis.InfocivilPartes;
+  const cuilDe = t => ((t || '').match(/\b\d{11}\b/) || [''])[0];
+  const partesClasif = partes.map(p => ({
+    tipo: p.tipo || '', nombre: p.nombre || '',
+    letrados: (p.letrados || []).map(l => ({ nombre: l.nombre || '', cuil: cuilDe(l.iej) })),
+  }));
+  const fiscalesClasif = fiscales.map(f => ({ tipo: 'FISCAL', nombre: f.fiscalia || '', letrados: [] }));
+  const clasificador = P ? P.crearClasificador(partesClasif.concat(fiscalesClasif)) : null;
+  const usados = new Map(); // clave → { titulo, color }
+  const colorDe = parte => {
+    if (!clasificador || !parte) return '';
+    const e = clasificador.entradaDeParte(parte);
+    if (e && !usados.has(e.clave)) usados.set(e.clave, { titulo: e.titulo, color: e.color });
+    return e ? e.color : '';
+  };
+  const pintar = (fila, color) => { if (color) fila.style.backgroundColor = color; };
+
+  if (partes.length) {
+    const tabla = el('table', 'tabla-intervinientes');
+    const cab = el('thead');
+    const filaCab = el('tr');
+    ['Tipo', 'Nombre', 'Tomo / Folio', 'I.E.J.'].forEach(t => filaCab.appendChild(el('th', null, t)));
+    cab.appendChild(filaCab);
+    tabla.appendChild(cab);
+    const cuerpo = el('tbody');
+    for (const [i, p] of partes.entries()) {
+      const color = colorDe(partesClasif[i]);
+      const fila = el('tr', 'parte');
+      pintar(fila, color);
+      fila.append(el('td', null, p.tipo), el('td', null, p.nombre), el('td', 'tomo', p.tomoFolio || ''), celdaIEJ(p.iej, p.constituido));
+      contar(p);
+      cuerpo.appendChild(fila);
+      for (const l of p.letrados || []) {
+        const f = el('tr', 'letrado');
+        pintar(f, color);
+        f.append(el('td', null, l.tipo), el('td', null, l.nombre), el('td', 'tomo', l.tomoFolio || ''), celdaIEJ(l.iej, l.constituido));
+        contar(l);
+        cuerpo.appendChild(f);
+      }
+    }
+    tabla.appendChild(cuerpo);
+    cont.append(el('h3', 'intervinientes-subtitulo', 'Partes'), tabla);
+  }
+
+  if (fiscales.length) {
+    const tabla = el('table', 'tabla-intervinientes');
+    const filaCab = el('tr');
+    ['Fiscalía', 'Fiscal', 'I.E.J.'].forEach(t => filaCab.appendChild(el('th', null, t)));
+    const cab = el('thead'); cab.appendChild(filaCab); tabla.appendChild(cab);
+    const cuerpo = el('tbody');
+    for (const [i, f] of fiscales.entries()) {
+      const fila = el('tr', 'parte');
+      pintar(fila, colorDe(fiscalesClasif[i]));
+      fila.append(el('td', null, f.fiscalia), el('td', null, f.fiscal), celdaIEJ(f.iej, f.constituido));
+      contar(f);
+      cuerpo.appendChild(fila);
+    }
+    tabla.appendChild(cuerpo);
+    cont.append(el('h3', 'intervinientes-subtitulo', 'Fiscales'), tabla);
+  }
+
+  const resumen = $('resumenIntervinientes');
+  resumen.innerHTML = '';
+  const nLetrados = partes.reduce((n, p) => n + (p.letrados || []).length, 0);
+  resumen.append(el('span', 'intervinientes-titulo', 'Intervinientes'),
+    el('span', 'intervinientes-cuenta', [
+      partes.length ? partes.length + (partes.length === 1 ? ' parte' : ' partes') : '',
+      nLetrados ? nLetrados + (nLetrados === 1 ? ' letrado' : ' letrados') : '',
+      fiscales.length ? fiscales.length + (fiscales.length === 1 ? ' fiscal' : ' fiscales') : '',
+    ].filter(Boolean).join(' · ')));
+  if (sinConstituir) resumen.append(el('span', 'intervinientes-alerta',
+    sinConstituir + ' sin domicilio electrónico constituido'));
+
+  // Referencia de colores: solo los roles que aparecen en este expediente.
+  if (usados.size) {
+    const ref = el('div', 'intervinientes-referencia');
+    for (const u of usados.values()) {
+      const chip = el('span', 'intervinientes-chip', u.titulo);
+      chip.style.backgroundColor = u.color;
+      ref.appendChild(chip);
+    }
+    cont.insertBefore(ref, cont.firstChild);
+  }
+
+  if (datos && datos.completo === false) {
+    cont.appendChild(el('p', 'pie-nota', 'El SCW informa ' + datos.totalPartes +
+      ' partes y se pudieron leer ' + partes.length + '. Puede faltar alguna.'));
+  }
+  if (exp.desdeGuardado && datos && datos.fecha) {
+    cont.appendChild(el('p', 'pie-nota', 'Según la consulta del ' +
+      new Date(datos.fecha).toLocaleString('es-AR') + '.'));
+  }
+}
+
 // "CIV 013719/2023/1" → { sigla, numero, anio, incidente }. Los ceros a la
 // izquierda no importan (el SCW los muestra, el formulario no los pide).
 function partirExpediente(texto) {
@@ -381,7 +513,7 @@ function seguirProgreso(clave, textoEtapa) {
   return { promesa, detener: () => clearInterval(id) };
 }
 
-async function accionEnPestana(accion) {
+async function accionEnPestana(accion, extra) {
   await chrome.storage.local.set({
     descargaProgreso: { total: exp.archivos.length, descargados: 0, errores: 0, terminado: false },
   });
@@ -390,7 +522,7 @@ async function accionEnPestana(accion) {
   // lo persista junto con el resto — si no, se perdían al volver del
   // libro con "← Volver" (esa pantalla lee todo de Mis expedientes, y sin
   // esto la sección de vinculados quedaba siempre vacía ahí).
-  chrome.tabs.sendMessage(exp.tabId, { action: accion, archivos: exp.archivos, folderName: exp.folderName, startIndex: 1, vinculados: exp.vinculados || [] });
+  chrome.tabs.sendMessage(exp.tabId, Object.assign({ action: accion, archivos: exp.archivos, folderName: exp.folderName, startIndex: 1, vinculados: exp.vinculados || [], intervinientes: exp.intervinientes || undefined }, extra || {}));
   return seguirProgreso('descargaProgreso', () =>
     accion === 'guardarEnBiblioteca' ? 'Guardando en Mis expedientes…' : 'Armando el ZIP…').promesa;
 }
@@ -455,10 +587,12 @@ function confirmarCompletitud() {
   return true;
 }
 
-async function guardar() {
-  const r = await accionEnPestana('guardarEnBiblioteca');
+// temporal: true al «Leer como libro» (no entra a Mis expedientes hasta
+// agregarlo o ponerle una banderita); false con «Agregar a Mis expedientes».
+async function guardar(temporal) {
+  const r = await accionEnPestana('guardarEnBiblioteca', { temporal: !!temporal });
   if (!r.ok) throw new Error(r.error || 'No se pudo guardar.');
-  $('btnGuardarTexto').textContent = 'Actualizar en Mis expedientes';
+  if (!temporal) $('btnGuardarTexto').textContent = 'Actualizar en Mis expedientes';
   return r;
 }
 
@@ -506,7 +640,7 @@ $('btnEbook').addEventListener('click', () => ejecutar(async () => {
   // nuevo, ya está en Mis expedientes — abrir el libro directo.
   let detalle = '';
   if (exp.tabId) {
-    const r = await guardar();
+    const r = await guardar(true);
     detalle = ' (' + r.descargados + ' actuaciones' + (r.errores ? ', ' + r.errores + ' con error' : '') + ')';
   }
   const donde = await abrirLibro(exp.cid, !!exp.tabId);
@@ -535,10 +669,17 @@ $('btnGuardar').addEventListener('click', () => ejecutar(async () => {
   // en Mis expedientes. Sin este chequeo, accionEnPestana() intentaba
   // chrome.tabs.sendMessage(null, ...) y tiraba "No matching signature".
   if (!exp.tabId) {
+    if (exp.temporal) {
+      await db.actualizarEstadoExpediente(exp.cid, { temporal: false });
+      exp.temporal = false;
+      $('btnGuardarTexto').textContent = 'Actualizar en Mis expedientes';
+      estado('✓ Agregado a Mis expedientes.', 'ok');
+      return;
+    }
     estado('Ya está en Mis expedientes. Para traer novedades del SCW, usá el botón "Actualizar" de arriba.', 'ok');
     return;
   }
-  const r = await guardar();
+  const r = await guardar(false);
   estado('✓ Guardado en Mis expedientes (' + r.descargados + ' actuaciones' +
     (r.errores ? ', ' + r.errores + ' con error' : '') + ').', 'ok');
 }));
@@ -604,7 +745,9 @@ function entradasIndice(ordenadas) {
     const descripcion = (act.descripcion || '').trim();
     const tituloCorto = (tipo || descripcion) ? [tipo, descripcion].filter(Boolean).join(' - ') : (act.titulo || ('Actuación ' + (i + 1)));
     return {
-      numLabel: String(i + 1).padStart(3, '0'),
+      // Las fojas del expediente («fs. 91/93») en lugar del número de orden;
+      // sin fojas, nada.
+      numLabel: textoFojas(act.fojas),
       // tipo/descripcion por separado (para la grilla HTML, que los
       // muestra en líneas distintas) además de tituloCorto ya combinado
       // (para Word y el índice del PDF, que van en una sola línea).
@@ -618,7 +761,7 @@ function entradasIndice(ordenadas) {
 function fragmentoIndice(tituloExpediente, ordenadas) {
   const entradas = entradasIndice(ordenadas);
   const filas = entradas.map(e => {
-    const texto = escapeHtml(e.numLabel + '. ' + e.tituloCorto + (e.fecha ? '  (' + e.fecha + ')' : ''));
+    const texto = escapeHtml((e.numLabel ? e.numLabel + '  ' : '') + e.tituloCorto + (e.fecha ? '  (' + e.fecha + ')' : ''));
     return e.url
       ? '<li><a href="' + escapeHtml(e.url) + '" target="_blank" rel="noopener">' + texto + '</a></li>'
       : '<li>' + texto + '</li>';
@@ -740,7 +883,8 @@ async function generarEpubCompleto(tituloExpediente, ordenadas, onProgreso) {
     }
     const urlPublica = act.urlPublica || urlPdf.replace(/[&?]download=true/g, '') || '';
     const idCap = 'cap' + numero;
-    const numLabel = String(numero).padStart(3, '0');
+    // Las fojas («fs. 91/93») en lugar del número de orden; sin fojas, nada.
+    const numLabel = textoFojas(act.fojas) ? textoFojas(act.fojas) + ' · ' : '';
 
     if (onProgreso) onProgreso(numero, ordenadas.length, tituloCorto);
 
@@ -764,7 +908,7 @@ async function generarEpubCompleto(tituloExpediente, ordenadas, onProgreso) {
       + '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>' + escapeHtml(tituloCorto) + '</title>'
       + '<style>body{font-family:serif;margin:0 1em}.pagina{margin:1em 0;text-align:center}.pagina img{max-width:100%;height:auto}h2{font-size:1.15em}.meta{font-size:0.85em;color:#555;margin-bottom:0.3em}.enlace{font-size:0.8em;word-break:break-all}.enlace a{color:#008c8c}.error{color:#a00}</style>'
       + '</head><body>'
-      + '<h2>' + numLabel + '. ' + escapeHtml(tituloCorto) + '</h2>'
+      + '<h2>' + escapeHtml(numLabel) + escapeHtml(tituloCorto) + '</h2>'
       + (fecha ? '<div class="meta">' + escapeHtml(fecha) + '</div>' : '')
       // Variante DGN: sin enlace al SCW (causas restringidas, no le sirve a quien recibe el EPUB).
       + cuerpo
@@ -775,7 +919,7 @@ async function generarEpubCompleto(tituloExpediente, ordenadas, onProgreso) {
     manifestItems.push('<item id="' + idCap + '" href="' + nombreCap + '" media-type="application/xhtml+xml"/>');
     spineItems.push('<itemref idref="' + idCap + '"/>');
     navPoints.push('<navPoint id="np' + playOrder + '" playOrder="' + playOrder + '"><navLabel><text>'
-      + escapeHtml(numLabel + '. ' + tituloCorto) + '</text></navLabel><content src="' + nombreCap + '"/></navPoint>');
+      + escapeHtml(numLabel + tituloCorto) + '</text></navLabel><content src="' + nombreCap + '"/></navPoint>');
     numero++; playOrder++;
   }
 
@@ -829,6 +973,69 @@ document.getElementById('btnExportarEpub').addEventListener('click', () => ejecu
 
 
 
+// ─── Exportar Markdown (.md) — como en Infocivil Ebook Lex100 (0.3.34) ───
+// Con «Seudonimizado» las personas pasan a su rol (ACTOR, LETRADO/A DE
+// ACTOR, PERSONA 1…) con las reglas de daor (src/lib/seudonimizar.js y
+// daor-motor.js, copiados de Lex100) y se descarga aparte la tabla de
+// correspondencias.
+// El texto del expediente ordenado (carátula, partes, índice y cada
+// actuación con fecha, tipo y fojas), para trabajarlo con un modelo de
+// lenguaje. Con «las últimas N» solo se bajan esos documentos.
+instalarLimite($('mdLimite'), $('mdModo'), [$('mdModoEtq')]);
+document.getElementById('btnMarkdown').addEventListener('click', () => ejecutar(async () => {
+  const ordenadas = ordenarPorFechaAsc(actuacionesDeExp()).map(a => {
+    let url = a.urlPdf || a.url || '';
+    if (url && url.indexOf('http') !== 0) url = 'https://scw.pjn.gov.ar' + url;
+    return { ...a, urlPublica: a.urlPublica || url.replace(/[&?]download=true/g, '') };
+  });
+  const seudonimizar = document.getElementById('mdSeud').checked;
+  // «Las actuaciones que elija…»: se eligen en el módulo de selección, que
+  // exporta el Markdown con las marcadas.
+  if (document.getElementById('mdAlcance').value === 'sel') {
+    await abrirSeleccion('&formato=md' + (seudonimizar ? '&seud=1' : ''));
+    estado('');
+    return;
+  }
+  const ultimas = Number(document.getElementById('mdAlcance').value) || 0;
+  const inter = exp.intervinientes || {};
+  if (seudonimizar && !((inter.partes || []).length)) {
+    estado('Este expediente no tiene guardados los intervinientes: volvé a consultarlo en el SCW para que la seudonimización reconozca a las partes.', 'error');
+    return;
+  }
+  const desde = ultimas && ultimas < ordenadas.length ? ordenadas.length - ultimas : 0;
+  const { lista, errores } = await bytesDeActuaciones(ordenadas.slice(desde), 'Leyendo actuaciones…');
+  const actuaciones = ordenadas.slice(0, desde).concat(lista);
+  // Partes y fiscales de la solapa Intervinientes, en la forma de Lex100
+  // (el I.E.J. del SCW es el CUIL del letrado). Mismo formato de nombres
+  // que LEX100: partes «APELLIDO NOMBRES», letrados «NOMBRES APELLIDO».
+  const cuilDe = t => ((t || '').match(/\b\d{11}\b/) || [''])[0];
+  const intervinientes = (inter.partes || []).map(p => ({
+    tipo: p.tipo || '', nombre: p.nombre || '',
+    letrados: (p.letrados || []).map(l => ({ nombre: l.nombre || '', cuil: cuilDe(l.iej) })),
+  })).concat((inter.fiscales || []).map(f => ({
+    tipo: 'FISCAL', nombre: f.fiscalia, letrados: f.fiscal ? [{ nombre: f.fiscal, cuil: cuilDe(f.iej) }] : [],
+  })));
+  const r = await generarMarkdown(
+    { numero: exp.nombre || '', caratula: exp.caratula || exp.tituloExpediente || '', intervinientes },
+    actuaciones,
+    Object.assign({ ultimas, seudonimizar, origen: 'Infocivil Ebook DGN, desde el SCW', etiquetaFecha: 'Fecha' },
+      opcionesLimite($('mdLimite'), $('mdModo'))),
+    (n, total, t) => estado('Armando el Markdown… actuación ' + n + '/' + total + (seudonimizar ? '' : ': ' + String(t).slice(0, 45)), 'cargando'));
+  const tituloExp = exp.tituloExpediente || exp.folderName || exp.nombre;
+  const sufijo = desde ? ' - ultimas ' + ultimas : '';
+  const nombres = nombresDeArchivo({ numero: exp.nombre || '', caratula: exp.caratula || exp.tituloExpediente || tituloExp }, r, sufijo);
+  // Tamaño máximo con «dividir»: varias partes en un ZIP; si no, el .md.
+  const salida = archivosMarkdown(r, nombres.md, crearZip);
+  await descargarBlob(salida.datos, salida.nombre);
+  if (r.correspondencias) {
+    // Aparte: el expediente seudonimizado se puede compartir; la tabla, no.
+    await descargarBlob(new Blob([r.correspondencias], { type: 'text/markdown;charset=utf-8' }), nombres.correspondencias);
+  }
+  estado('✓ Markdown listo (' + r.actuaciones + ' actuaciones' + resumenLimite(r) + (r.escaneadas ? ', ' + r.escaneadas + ' escaneadas sin texto' : '') +
+    (errores ? ', ' + errores + ' sin documento' : '') +
+    (seudonimizar ? ', ' + r.seudonimos + ' seudónimos; revisá el texto antes de compartirlo' : '') + '). Se abrió el diálogo para guardarlo.', 'ok');
+}));
+
 document.querySelector('[data-formato="unificado-indice"]').addEventListener('click', () => ejecutar(async () => {
   if (!confirmarCompletitud()) return;
   if (!exp.tabId) {
@@ -863,27 +1070,32 @@ document.querySelector('[data-formato="unificado-indice"]').addEventListener('cl
 // Desde Mis expedientes basta el cid; de una consulta en vivo la lista
 // viaja por chrome.storage.local (sin blobs) y el módulo baja del SCW
 // solo las actuaciones que se elijan.
-$('btnSeleccion').addEventListener('click', async () => {
+// extra: parámetros de más para el módulo (formato=md&seud=1 desde la
+// tarjeta de Markdown).
+async function abrirSeleccion(extra) {
   if (!exp) return;
   const base = chrome.runtime.getURL('src/public/seleccion.html');
   if (exp.desdeGuardado) {
-    chrome.tabs.create({ url: base + '?cid=' + encodeURIComponent(exp.cid) });
+    chrome.tabs.create({ url: base + '?cid=' + encodeURIComponent(exp.cid) + (extra || '') });
     return;
   }
   await chrome.storage.local.set({ seleccionDatos: {
     cid: exp.cid,
     numero: exp.nombre,
     titulo: exp.caratula || exp.tituloExpediente || '',
+    caratula: exp.caratula || exp.tituloExpediente || '',
+    intervinientes: exp.intervinientes || null,
     historicasFaltantes: !!exp.historicasFaltantes,
     paginacionIncompleta: !!exp.paginacionIncompleta,
     actuaciones: actuacionesDeExp().map(a => ({
-      titulo: a.titulo, fecha: a.fecha, tipo: a.tipo, descripcion: a.descripcion,
+      titulo: a.titulo, fecha: a.fecha, tipo: a.tipo, descripcion: a.descripcion, fojas: a.fojas || '',
       esHistorica: !!a.esHistorica, extension: a.extension,
       urlPdf: a.urlPdf, url: a.url, urlPublica: a.urlPublica,
     })),
   } });
-  chrome.tabs.create({ url: base + '?origen=consulta' });
-});
+  chrome.tabs.create({ url: base + '?origen=consulta' + (extra || '') });
+}
+$('btnSeleccion').addEventListener('click', () => abrirSeleccion(''));
 
 // ─── PDF unificado (simple): sin portada, índice, pie ni enlaces ────────
 // Funciona igual en vivo (baja del SCW) o desde Mis expedientes (usa lo
@@ -932,11 +1144,12 @@ async function mostrarExpedienteGuardado(expediente) {
     archivos: documentos.map(d => ({ titulo: d.titulo, esHistorica: d.esHistorica, extension: d.extension, blob: d.blob })),
     // blob/extension: los módulos (ZIP, PDF unificado, EPUB) arman el
     // archivo con lo guardado, sin volver a pedirle nada al SCW.
-    actuaciones: documentos.map(d => ({ titulo: d.titulo, fecha: d.fecha, tipo: d.tipo, descripcion: d.descripcion, esHistorica: d.esHistorica, urlPublica: d.urlHiper, extension: d.extension, blob: d.blob })),
+    actuaciones: documentos.map(d => ({ titulo: d.titulo, fecha: d.fecha, tipo: d.tipo, descripcion: d.descripcion, fojas: d.fojas || '', esHistorica: d.esHistorica, urlPublica: d.urlHiper, extension: d.extension, blob: d.blob })),
     // Esto es lo que había guardado, no una consulta en vivo — el botón de
     // renderAvisoGuardado() (ver mostrarExpediente) trae novedades del SCW
     // sin salir de esta pantalla.
     desdeGuardado: true,
+    temporal: !!expediente.temporal,
     aviso: hayNovedadesConocidas
       ? 'Hay actuaciones nuevas en el SCW sin traer' + (expediente.nuevasDetectadas ? ' (' + expediente.nuevasDetectadas + ')' : '') + ' — detectado el ' + fecha + '.'
       : 'Al día (última verificación: ' + fecha + ').',
@@ -945,6 +1158,7 @@ async function mostrarExpedienteGuardado(expediente) {
     // (ver accionEnPestana() e index.js) — un expediente guardado ANTES
     // de este cambio no va a tenerlo hasta que se vuelva a guardar.
     vinculados: expediente.vinculados || [],
+    intervinientes: expediente.intervinientes || null,
   };
   await mostrarExpediente();
 }

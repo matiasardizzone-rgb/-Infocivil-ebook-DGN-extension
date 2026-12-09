@@ -16,7 +16,7 @@
 // del content script (relacionados-content.js).
 
 import * as db from '../lib/db.js';
-import { pedir, esperarEstado, leerHistoricasYActuaciones, pedirAbrirEnLista } from './consulta.js';
+import { pedir, esperarEstado, leerHistoricasYActuaciones, pedirAbrirEnLista, leerIntervinientes } from './consulta.js';
 
 const SCW = 'https://scw.pjn.gov.ar';
 const RUTAS_PERMITIDAS = ['/scw/consultaListaRelacionados.seam', '/scw/consultaListaFavoritos.seam'];
@@ -125,9 +125,16 @@ async function guardarCausa(lote, item, urlLista) {
   const archivos = act.archivos || [];
   if (!archivos.length) throw new Error('No se encontraron actuaciones.');
 
+  // Partes y letrados (los usa la pantalla del expediente y el Markdown
+  // seudonimizado). Si no se pueden leer, se guarda igual.
+  const intervinientes = await leerIntervinientes(tabId, etapa).catch(() => null);
+
   etapa('descargando ' + archivos.length + ' actuación(es)');
   await chrome.storage.local.remove('descargaProgreso');
-  pedir(tabId, { action: 'guardarEnBiblioteca', archivos, folderName: act.folderName, startIndex: 1 });
+  // temporal: false — guardar desde el panel es «Agregar a Mis expedientes»
+  // (no la lectura temporal de 24 h de «Leer como libro»).
+  pedir(tabId, { action: 'guardarEnBiblioteca', archivos, folderName: act.folderName, startIndex: 1,
+    temporal: false, ...(intervinientes ? { intervinientes } : {}) });
   const fin = await esperarGuardado(tabId, 5 * 60000 + archivos.length * 30000);
   if (fin.error) throw new Error(fin.error);
 

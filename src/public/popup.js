@@ -359,7 +359,9 @@ document.addEventListener('DOMContentLoaded', function () {
       action:     accion,
       archivos:   archivos,
       folderName: folderName,
-      startIndex: 1
+      startIndex: 1,
+      // Leer como libro no lo agrega a Mis expedientes (queda temporal).
+      temporal:   accion === 'guardarEnBiblioteca' ? !!abrirLibroAlTerminar : undefined
     });
 
     iniciarPollingProgreso(abrirLibroAlTerminar && cid);

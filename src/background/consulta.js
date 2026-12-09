@@ -570,6 +570,10 @@ async function consultar({ valorJurisdiccion, sigla, numero, anio, incidente }, 
   cid = cidFinal; sesion.cid = cid;
   if (!incidente || incidenteAbierto) await leerVinc();
 
+  // Intervinientes: al final, sobre el expediente que quedó abierto (el
+  // principal o el incidente pedido: cada uno tiene sus partes).
+  const intervinientes = await leerIntervinientes(tabId, avisar);
+
   // Por si la pestaña del SCW quedó al frente (ver devolverFoco()).
   devolverFoco(sesion);
 
@@ -584,6 +588,23 @@ async function consultar({ valorJurisdiccion, sigla, numero, anio, incidente }, 
     historicasFaltantes: !!act.historicasFaltantes,
     paginacionIncompleta: !!act.paginacionIncompleta,
     vinculados,
+    intervinientes,
+  };
+}
+
+// Partes, letrados y fiscales de la solapa "Intervinientes". null si no se
+// pudo leer (no corta la consulta: es un dato complementario).
+export async function leerIntervinientes(tabId, avisar) {
+  avisar('Leyendo intervinientes…');
+  const r = await pedir(tabId, { action: 'leerIntervinientes' });
+  if (!r || !r.ok || r.estado === 'no-disponible') {
+    console.warn('[Infocivil consulta] No se pudo leer intervinientes:', r && (r.error || r.estado));
+    return null;
+  }
+  return {
+    partes: r.partes || [], fiscales: r.fiscales || [],
+    totalPartes: r.totalPartes || 0, completo: r.completo !== false,
+    fecha: new Date().toISOString(),
   };
 }
 
@@ -662,6 +683,7 @@ async function abrirVinculadoEnPestanaExistente(tabId, expedienteTexto, avisar, 
     }
 
     const { vuelta, act, cid } = await leerHistoricasYActuaciones(tabId, r.cid, avisar, ((expedienteTexto || '').match(/\/(\d{4})\//) || [])[1]);
+    const intervinientes = await leerIntervinientes(tabId, avisar);
     return {
       cid, tabId, aviso: '', nombre: expedienteTexto,
       caratula: vuelta.caratula || act.tituloExpediente || '',
@@ -672,6 +694,7 @@ async function abrirVinculadoEnPestanaExistente(tabId, expedienteTexto, avisar, 
       historicasFaltantes: !!act.historicasFaltantes,
       paginacionIncompleta: !!act.paginacionIncompleta,
       vinculados: [],
+      intervinientes,
     };
   } finally {
     // Solo si la pestaña del SCW quedó al frente por algún motivo.

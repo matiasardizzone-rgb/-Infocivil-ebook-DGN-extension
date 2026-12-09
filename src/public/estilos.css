@@ -318,3 +318,65 @@ select.control { margin-bottom: 16px; cursor: pointer; }
   display: inline-flex; align-items: center; gap: 5px; font-family: inherit;
 }
 .idx-btn:hover { background: var(--azul-claro); border-color: var(--azul); color: #fff; }
+
+/* ─── Intervinientes (partes, letrados y fiscales) ───────────────── */
+/* I.E.J. en verde (domicilio electrónico constituido) o en rojo
+   ("NO CONSTITUIDO"), los mismos colores que usa el SCW. */
+.intervinientes {
+  background: var(--blanco);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
+  margin-bottom: 22px;
+}
+.intervinientes > summary {
+  cursor: pointer; list-style: none;
+  padding: 11px 16px;
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px;
+}
+.intervinientes > summary::-webkit-details-marker { display: none; }
+.intervinientes > summary::before {
+  content: '\25B8'; color: var(--texto-tenue); font-size: 12px;
+  display: inline-block; transition: transform .15s;
+}
+.intervinientes[open] > summary::before { transform: rotate(90deg); }
+.intervinientes[open] > summary { border-bottom: 1px solid var(--borde-suave); }
+.intervinientes-titulo { font-size: 14px; font-weight: 600; color: var(--texto-suave); }
+.intervinientes-cuenta { font-size: 12px; color: var(--texto-tenue); }
+.intervinientes-alerta { font-size: 12px; font-weight: 600; color: #db3434; }
+#listaIntervinientes { padding: 6px 16px 14px; overflow-x: auto; }
+.intervinientes-subtitulo {
+  font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--texto-tenue); margin: 12px 0 6px;
+}
+.tabla-intervinientes { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.tabla-intervinientes th {
+  text-align: left; font-weight: 600; font-size: 11.5px; color: var(--blanco);
+  background: var(--azul); padding: 6px 8px;
+}
+.tabla-intervinientes td { padding: 5px 8px; border-bottom: 1px solid var(--borde-suave); vertical-align: top; }
+/* Fondo de cada fila: el color del rol (inline, desde inicio.js); sin color
+   de rol, la parte va en celeste pálido. */
+.tabla-intervinientes tr.parte { background: var(--azul-palido); }
+.tabla-intervinientes tr.parte td { font-weight: 600; color: var(--texto); }
+.tabla-intervinientes tr.letrado td { color: var(--texto-suave); }
+.tabla-intervinientes tr.letrado td:first-child { padding-left: 20px; }
+.tabla-intervinientes td.tomo { white-space: nowrap; }
+.tabla-intervinientes td.iej { white-space: nowrap; text-align: center; }
+/* tr.x td.iej--y: más específico que las reglas de color de tr.parte /
+   tr.letrado de arriba (si no, el verde y el rojo no se veían). */
+.tabla-intervinientes tr td.iej--si { color: #368413; font-weight: 700; }
+.tabla-intervinientes tr td.iej--no { color: #db3434; font-weight: 600; }
+.intervinientes-referencia { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
+.intervinientes-chip {
+  font-size: 11.5px; color: var(--texto); padding: 2px 9px;
+  border-radius: 999px; border: 1px solid rgba(0, 0, 0, .08);
+}
+
+/* Tarjeta de Markdown: tiene opciones adentro, así que no es un botón entero. */
+.accion--panel { cursor: default; }
+.accion--panel:hover { transform: none; }
+.md-opciones { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; font-size: 12.5px; color: var(--texto); }
+.md-opciones select { font: inherit; padding: 4px 6px; border: 1px solid var(--borde); border-radius: 4px; background: var(--blanco); }
+.md-seud { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-weight: 600; }
+.md-ayuda { color: var(--texto-suave); font-size: 11.5px; line-height: 1.4; }
+.md-boton { align-self: flex-start; margin-top: 4px; }

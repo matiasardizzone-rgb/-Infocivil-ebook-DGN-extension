@@ -257,6 +257,11 @@ function verificarBloque(contentsHex) {
       validoDesde: leaf.validity.notBefore,
       validoHasta: leaf.validity.notAfter,
       serial: leaf.serialNumber,
+      // CUIL/CUIT del firmante: el atributo serialNumber del sujeto (OID
+      // 2.5.4.5; forge lo llama «serialName»), p. ej. «CUIL 20252485717».
+      // Sirve para saber de qué parte es un escrito (colores del índice).
+      cuil: ((((leaf.subject.attributes || []).find(a => a.type === '2.5.4.5') || {}).value || '')
+        .match(/\d{11}/) || [''])[0],
     };
   } catch (err) {
     return { ok: false, motivo: 'No se pudo interpretar la firma (' + err.message + ').' };

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "default_locale": "es",
   "name": "__MSG_extensionName__",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "__MSG_extensionDescription__",
   "minimum_chrome_version": "109",
   "permissions": [
@@ -32,6 +32,19 @@
       "run_at": "document_idle"
     }
   ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "src/public/vista-previa.html",
+        "src/public/vista-previa.js",
+        "vendor/pdf.min.js",
+        "vendor/pdf.worker.min.js"
+      ],
+      "matches": [
+        "https://scw.pjn.gov.ar/*"
+      ]
+    }
+  ],
   "action": {
     "default_title": "Infocivil Ebook DGN",
     "default_popup": "src/public/popup.html"
@@ -46,5 +59,5 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
-  "version_name": "0.2.1 DGN (base 1.21.1)"
+  "version_name": "0.3.0 DGN (base 1.22.16)"
 }

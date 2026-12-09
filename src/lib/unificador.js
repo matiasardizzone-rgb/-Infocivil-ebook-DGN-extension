@@ -17,6 +17,7 @@
 // import como módulo ES.
 
 import { PDFDocument, StandardFonts, rgb, PDFName, PDFHexString } from '../../vendor/pdf-lib.esm.js';
+import { textoFojas } from './fojas.js';
 
 const A4 = [595.28, 841.89];
 const MARGIN = 50;
@@ -159,9 +160,18 @@ function envolverTexto(font, size, texto, maxWidth, maxLineas) {
   return lineas.length ? lineas : [''];
 }
 
+// Algunos PDF traen /Annots con un tipo equivocado (un diccionario en lugar
+// de una lista): pdf-lib falla con «Expected instance of e, but got instance
+// of e». En ese caso se reemplaza por una lista nueva (las anotaciones
+// originales ya eran ilegibles).
 function pushAnnot(pdf, page, annotRef) {
-  if (!page.node.Annots()) page.node.set(PDFName.of('Annots'), pdf.context.obj([]));
-  page.node.Annots().push(annotRef);
+  let annots = null;
+  try { annots = page.node.Annots(); } catch (e) { annots = null; }
+  if (!annots) {
+    annots = pdf.context.obj([]);
+    page.node.set(PDFName.of('Annots'), annots);
+  }
+  annots.push(annotRef);
 }
 
 // Link interno: salta a la primera página de una actuación (Dest + Fit).
@@ -186,19 +196,34 @@ function anotacionUri(pdf, page, rect, url) {
   pushAnnot(pdf, page, ref);
 }
 
-function construirLineaDatos(numero, titulo, fecha) {
-  const partes = ['Act. ' + numero];
+// etiqueta: las fojas («fs. 91/93», Lex100); vacía si la actuación no tiene.
+function construirLineaDatos(etiqueta, titulo, fecha) {
+  const partes = etiqueta ? [etiqueta] : [];
   if (titulo) partes.push(titulo);
   if (fecha) partes.push(fecha);
   return partes.join(' · ');
 }
 
 // ─── Pie de página (línea de datos + URL pública visible y clicable) ──────
-function pieEnTodasLasPaginas(pdf, paginas, fontRegular, fontBold, numero, titulo, fecha, urlPublica) {
-  const linea1 = construirLineaDatos(numero, titulo, fecha);
+function pieEnTodasLasPaginas(pdf, paginas, fontRegular, fontBold, etiqueta, titulo, fecha, urlPublica) {
+  const linea1 = construirLineaDatos(etiqueta, titulo, fecha);
   const maxWidthTexto = A4[0] - 2 * MARGIN;
 
+  let fallidas = 0;
   for (const page of paginas) {
+    // Cada página por separado: si una tiene la estructura dañada (tamaño,
+    // recursos o anotaciones con tipos equivocados), queda sin pie pero el
+    // resto del PDF se genera igual.
+    try {
+      pieEnPagina(page);
+    } catch (e) {
+      fallidas++;
+      console.warn('Infocivil: no se pudo agregar el pie a una página de «' + titulo + '»:', e && e.message);
+    }
+  }
+  return fallidas;
+
+  function pieEnPagina(page) {
     const { width } = page.getSize();
     const centroX = width / 2;
 
@@ -210,7 +235,7 @@ function pieEnTodasLasPaginas(pdf, paginas, fontRegular, fontBold, numero, titul
       font: fontRegular, color: rgb(0.25, 0.25, 0.25),
     });
 
-    if (!INCLUIR_ENLACES_SCW || !urlPublica) continue;
+    if (!INCLUIR_ENLACES_SCW || !urlPublica) return;
     // Línea 2: URL pública completa, visible y clicable (y=12)
     const t2 = truncarTextoSiExcede(fontRegular, PIE_FONT_SIZE, urlPublica, maxWidthTexto);
     const w2 = fontRegular.widthOfTextAtSize(t2, PIE_FONT_SIZE);
@@ -225,14 +250,14 @@ function pieEnTodasLasPaginas(pdf, paginas, fontRegular, fontBold, numero, titul
 }
 
 // ─── Página de error (actuación no disponible) ─────────────────────────────
-function dibujarPaginaError(pdf, fontBold, fontRegular, numero, titulo, fecha, urlPublica, motivo) {
+function dibujarPaginaError(pdf, fontBold, fontRegular, etiqueta, titulo, fecha, urlPublica, motivo) {
   const page = pdf.addPage(A4);
   const { width, height } = page.getSize();
 
   page.drawText('ACTUACIÓN NO DISPONIBLE', {
     x: MARGIN, y: height - 140, size: 20, font: fontBold, color: rgb(0.75, 0.15, 0.15),
   });
-  page.drawText('Act. ' + numero + (titulo ? ' · ' + titulo : ''), {
+  page.drawText([etiqueta, titulo].filter(Boolean).join(' · ') || 'Actuación', {
     x: MARGIN, y: height - 175, size: 12, font: fontRegular, color: rgb(0.2, 0.2, 0.2),
   });
   if (fecha) {
@@ -320,7 +345,8 @@ function dibujarPortadaEIndice(pdf, paginas, capPortada, capCont, startYPortada,
     }
     const page = paginas[paginaIdx];
     const entrada = entradas[i];
-    const numLabel = String(entrada.numero || (i + 1)).padStart(3, '0') + '. ';
+    // Lex100: cada actuación se identifica por sus fojas; si no tiene, por número.
+    const numLabel = entrada.fs ? entrada.fs + '  ' : '';
     let linea = numLabel + entrada.titulo + (entrada.fecha ? '  (' + entrada.fecha + ')' : '');
     linea = truncarTextoSiExcede(fontRegular, INDICE_FONT_SIZE, linea, maxWidthEntrada);
     const w = fontRegular.widthOfTextAtSize(linea, INDICE_FONT_SIZE);
@@ -402,6 +428,9 @@ export async function generarPdfUnificado({ tituloExpediente, actuaciones, histo
       ? [tipo, descripcion].filter(Boolean).join(' - ')
       : (limpiarTextoPDF(act.titulo) || ('Actuación ' + numero));
     const titulo = tituloCorto;
+    // Lex100: las fojas del expediente reemplazan al número de orden.
+    const fs = limpiarTextoPDF(textoFojas(act.fojas));
+    const etiqueta = fs;
     const fecha = limpiarTextoPDF(act.fecha || '');
     const urlPublica = limpiarTextoPDF(act.urlPublica || act.url || '');
     let paginasDeEstaActuacion = [];
@@ -421,14 +450,14 @@ export async function generarPdfUnificado({ tituloExpediente, actuaciones, histo
     }
 
     if (!bytesOk) {
-      const pErr = dibujarPaginaError(pdf, fontBold, fontRegular, numero, titulo, fecha, urlPublica, limpiarTextoPDF(act.error));
+      const pErr = dibujarPaginaError(pdf, fontBold, fontRegular, etiqueta, titulo, fecha, urlPublica, limpiarTextoPDF(act.error));
       paginasDeEstaActuacion = [pErr];
     }
 
-    pieEnTodasLasPaginas(pdf, paginasDeEstaActuacion, fontRegular, fontBold, numero, titulo, fecha, urlPublica);
+    pieEnTodasLasPaginas(pdf, paginasDeEstaActuacion, fontRegular, fontBold, etiqueta, titulo, fecha, urlPublica);
 
     entradasIndice.push({
-      numero, titulo, fecha,
+      numero, fs, titulo, fecha,
       destPageRef: paginasDeEstaActuacion[0].ref,
     });
     correlativo++;
@@ -482,7 +511,7 @@ export async function generarPdfUnificadoSimple({ tituloExpediente, actuaciones 
         ? [tipo, descripcion].filter(Boolean).join(' - ')
         : (limpiarTextoPDF(act.titulo) || ('Actuación ' + numero));
       // urlPublica vacía a propósito: este formato no lleva enlaces.
-      dibujarPaginaError(pdf, fontBold, fontRegular, numero, tituloCorto, limpiarTextoPDF(act.fecha || ''), '', limpiarTextoPDF(act.error));
+      dibujarPaginaError(pdf, fontBold, fontRegular, limpiarTextoPDF(textoFojas(act.fojas)), tituloCorto, limpiarTextoPDF(act.fecha || ''), '', limpiarTextoPDF(act.error));
     }
     numero++;
   }
@@ -535,6 +564,7 @@ export async function generarIndiceHipervinculado({ tituloExpediente, actuacione
       ? [tipo, descripcion].filter(Boolean).join(' - ')
       : (limpiarTextoPDF(act.titulo) || ('Actuación ' + numero));
     const entrada = {
+      fs: limpiarTextoPDF(textoFojas(act.fojas)),
       titulo: tituloCorto,
       fecha: limpiarTextoPDF(act.fecha || ''),
       urlPublica: limpiarTextoPDF(act.urlPublica || act.url || ''),
@@ -552,3 +582,4 @@ export async function generarIndiceHipervinculado({ tituloExpediente, actuacione
 
   return pdf.save();
 }
+

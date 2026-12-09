@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Vista previa</title>
+<style>
+  html,body{margin:0;height:100%;background:#525659;font:12px "Segoe UI",Arial,sans-serif;color:#fff}
+  #hojas{padding:8px 0 16px;display:flex;flex-direction:column;align-items:center;gap:8px}
+  .hoja{background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.4);position:relative}
+  .hoja canvas{display:block;width:100%;height:100%}
+  .num{position:absolute;right:6px;bottom:4px;font-size:10px;color:#555;background:rgba(255,255,255,.85);padding:0 4px;border-radius:3px}
+  #estado{padding:24px 16px;text-align:center;color:#e8e8e8}
+</style>
+</head>
+<body>
+<div id="estado">⏳ Preparando la vista previa…</div>
+<div id="hojas"></div>
+<script src="../../vendor/pdf.min.js"></script>
+<script src="vista-previa.js"></script>
+</body>
+</html>

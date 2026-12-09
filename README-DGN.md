@@ -6,7 +6,7 @@ en las que el usuario está vinculado por el juzgado ("Lista de Expedientes
 Relacionados") y las guarda en la biblioteca local, con el mismo lector,
 exportaciones y banderitas que la versión pública.
 
-Base: Infocivil Ebook 1.21.1. Los cambios están aislados en archivos nuevos
+Base: Infocivil Ebook 1.22.16 (desde la DGN 0.3.0). Los cambios están aislados en archivos nuevos
 para poder llevarlos de vuelta a la extensión principal.
 
 ## Cómo se usa

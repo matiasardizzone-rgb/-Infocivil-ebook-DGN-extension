@@ -55,7 +55,7 @@ export async function exportarRespaldo({ conPdfs, onProgreso } = {}) {
         archivos.push({ name: archivo, data: new Uint8Array(await d.blob.arrayBuffer()) });
       }
       documentos.push({
-        indice: d.indice, titulo: d.titulo, fecha: d.fecha, tipo: d.tipo, descripcion: d.descripcion,
+        indice: d.indice, titulo: d.titulo, fecha: d.fecha, tipo: d.tipo, descripcion: d.descripcion, fojas: d.fojas || '',
         esHistorica: !!d.esHistorica, extension: d.extension || '.pdf', urlHiper: d.urlHiper || '',
         eliminadaEnSCW: !!d.eliminadaEnSCW, archivo,
       });
@@ -168,7 +168,7 @@ export async function importarRespaldo(archivo, { onProgreso } = {}) {
       if (!bytes) continue;
       const doc = {
         cid, indice: existentes.length ? proximoIndice++ : d.indice,
-        titulo: d.titulo, fecha: d.fecha, tipo: d.tipo, descripcion: d.descripcion,
+        titulo: d.titulo, fecha: d.fecha, tipo: d.tipo, descripcion: d.descripcion, fojas: d.fojas || '',
         esHistorica: !!d.esHistorica, extension: d.extension || '.pdf', urlHiper: d.urlHiper || '',
         blob: new Blob([bytes], { type: (d.extension || '.pdf') === '.pdf' ? 'application/pdf' : 'application/octet-stream' }),
       };

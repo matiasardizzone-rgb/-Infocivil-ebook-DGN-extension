@@ -1,0 +1,26 @@
+# Mismos finales de línea en Windows y en la Mac: el repo guarda siempre LF.
+* text=auto eol=lf
+
+# Scripts de Windows (PowerShell y cmd), con finales de Windows.
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binarios: no tocar.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.wasm binary
+*.bcmap binary
+*.pfb binary
+*.pem binary
+*.xpi binary
+*.zip binary
+*.exe binary

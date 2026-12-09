@@ -20,6 +20,9 @@ iniciarAperturaVinculados();
 // Variante DGN: lista de expedientes relacionados del SCW con sesión iniciada.
 iniciarRelacionados();
 
+// cid → era temporal antes de reemplazarse (ver bibliotecaEliminar).
+const temporalPrevio = new Map();
+
 chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
   if (!message) return;
 
@@ -61,6 +64,7 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
             fecha: a.fecha || '',
             tipo: a.tipo || '',
             descripcion: a.descripcion || '',
+            fojas: a.fojas || '',
             urlPdf, urlPublica,
             bytes: null, error: null,
           };
@@ -211,7 +215,15 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
           estado: 'descargando',
           fechaDescarga: new Date().toISOString(),
           vinculados: message.vinculados || [],
+          // undefined (p. ej. una actualización en vivo, que no relee la
+          // solapa) = se conserva lo que había (ver db.guardarExpediente).
+          intervinientes: message.intervinientes || undefined,
+          // true: «Leer como libro»; false: «Agregar a Mis expedientes»;
+          // sin indicar (actualizaciones): lo que era antes.
+          temporal: message.temporal === true || message.temporal === false
+            ? message.temporal : temporalPrevio.get(message.cid) === true,
         });
+        temporalPrevio.delete(message.cid);
         sendResponse({ ok: true, expediente: reg });
       } catch (err) {
         sendResponse({ ok: false, error: err.message });
@@ -261,6 +273,7 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
         fecha: message.fecha,
         tipo: message.tipo,
         descripcion: message.descripcion,
+        fojas: message.fojas || '',
         esHistorica: message.esHistorica,
         extension: message.extension,
         urlHiper: message.urlHiper,
@@ -289,6 +302,15 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
           hash: db.calcularHash(archivos),
           fechaVerificacion: new Date().toISOString(),
         });
+        // Leído como libro (temporal) pero ese expediente ya estaba en Mis
+        // expedientes con otra consulta (otro cid): sigue guardado.
+        if (reg && reg.temporal) {
+          const clave = db.normalizarClaveExpediente(reg.numero);
+          const yaGuardado = clave && (await db.listarExpedientes())
+            .some(e => e.cid !== message.cid && db.normalizarClaveExpediente(e.numero) === clave);
+          if (yaGuardado) await db.actualizarEstadoExpediente(message.cid, { temporal: false });
+        }
+        await db.limpiarTemporales(message.cid).catch(() => {});
         const fusionados = await db.fusionarDuplicadosPorNumero(message.cid, reg.numero);
         if (fusionados) console.log('[Infocivil BG] Fusionados ' + fusionados + ' duplicado(s) de "' + reg.numero + '" en cid=' + message.cid);
         sendResponse({ ok: true, expediente: reg });
@@ -373,7 +395,12 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
   }
 
   if (message.action === 'bibliotecaEliminar') {
-    db.eliminarExpediente(message.cid)
+    // Antes de reemplazar la versión guardada se recuerda si era temporal,
+    // para que una actualización (sin «temporal» explícito) la deje igual.
+    db.obtenerExpediente(message.cid)
+      .then(previo => { temporalPrevio.set(message.cid, !!(previo && previo.temporal)); })
+      .catch(() => {})
+      .then(() => db.eliminarExpediente(message.cid))
       .then(() => sendResponse({ ok: true }))
       .catch(err => sendResponse({ ok: false, error: err.message }));
     return true;

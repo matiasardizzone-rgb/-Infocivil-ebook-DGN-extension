@@ -21,6 +21,10 @@
 
 import * as db from '../lib/db.js';
 import { ordenarPorFechaAsc, generarPdfUnificado } from '../lib/unificador.js';
+import { textoFojas } from '../lib/fojas.js';
+import { generarMarkdown, nombresDeArchivo } from '../lib/markdown.js';
+import { instalarLimite, opcionesLimite, resumenLimite, archivosMarkdown } from './md-limite.js';
+import { crearZip } from '../lib/zip.js';
 
 // ─── Lo propio de esta extensión ────────────────────────────────────────
 const ORIGEN = {
@@ -42,6 +46,31 @@ const ORIGEN = {
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
+// formato=md: la selección se exporta como Markdown (desde la tarjeta
+// «Exportar Markdown» › «las actuaciones que elija…»), no como PDF.
+const MODO_MD = params.get('formato') === 'md';
+if (typeof pdfjsLib !== 'undefined') pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('vendor/pdf.worker.min.js');
+if (MODO_MD) {
+  $('expMeta').textContent = 'Markdown de actuaciones seleccionadas: el texto de las que marques, con carátula, partes e índice. Cada actuación conserva su número en el expediente completo.';
+  $('mdSeudFila').hidden = false;
+  $('mdLimiteFila').hidden = false;
+  instalarLimite($('mdLimite'), $('mdModo'));
+  $('mdSeud').checked = params.get('seud') === '1';
+}
+
+// Intervinientes del SCW ({ partes, fiscales }) en la forma de Lex100, como
+// en inicio.js: partes «APELLIDO NOMBRES», letrados «NOMBRES APELLIDO»
+// (el I.E.J. del SCW es el CUIL del letrado).
+function intervinientesLex(inter) {
+  inter = inter || {};
+  const cuilDe = t => ((t || '').match(/\b\d{11}\b/) || [''])[0];
+  return (inter.partes || []).map(p => ({
+    tipo: p.tipo || '', nombre: p.nombre || '',
+    letrados: (p.letrados || []).map(l => ({ nombre: l.nombre || '', cuil: cuilDe(l.iej) })),
+  })).concat((inter.fiscales || []).map(f => ({
+    tipo: 'FISCAL', nombre: f.fiscalia, letrados: f.fiscal ? [{ nombre: f.fiscal, cuil: cuilDe(f.iej) }] : [],
+  })));
+}
 
 let exp = null;            // { cid, numero, titulo, historicasFaltantes, paginacionIncompleta }
 let actuaciones = [];      // [{ numero, id, fecha, tipo, descripcion, titulo, esHistorica, extension, urlPublica, urlPdf, blob, conBanderita }]
@@ -69,10 +98,10 @@ async function cargarGuardado(cid) {
   const e = await db.obtenerExpediente(cid);
   if (!e) throw new Error('No se encontró el expediente en Mis expedientes.');
   const docs = await db.obtenerDocumentos(cid);
-  exp = { cid, numero: e.numero, titulo: e.caratula || e.folderName || e.numero };
+  exp = { cid, numero: e.numero, titulo: e.caratula || e.folderName || e.numero, caratula: e.caratula || e.tituloExpediente || '', intervinientes: e.intervinientes || null };
   return docs.map(d => ({
     id: db.idDeDocumento(d),
-    titulo: d.titulo, fecha: d.fecha, tipo: d.tipo, descripcion: d.descripcion,
+    titulo: d.titulo, fecha: d.fecha, fojas: d.fojas || '', tipo: d.tipo, descripcion: d.descripcion,
     esHistorica: d.esHistorica, extension: d.extension,
     urlPublica: d.urlHiper || '', blob: d.blob || null,
   }));
@@ -84,6 +113,7 @@ async function cargarConsulta() {
   if (!datos) throw new Error('No llegaron los datos de la consulta. Cerrá esta pestaña y volvé a abrir el módulo desde el expediente.');
   exp = {
     cid: datos.cid, numero: datos.numero, titulo: datos.titulo,
+    caratula: datos.caratula || datos.titulo, intervinientes: datos.intervinientes || null,
     historicasFaltantes: !!datos.historicasFaltantes, paginacionIncompleta: !!datos.paginacionIncompleta,
   };
   const lista = (datos.actuaciones || []).map(a => ({ ...a, id: db.idActuacion(a.urlPublica || a.urlPdf || a.url || ''), blob: null }));
@@ -123,7 +153,7 @@ async function iniciar() {
 
   $('expId').textContent = exp.numero || '';
   $('expCaratula').textContent = exp.titulo || exp.numero || '';
-  document.title = 'Selección — ' + (exp.numero || exp.titulo || 'Expediente');
+  document.title = (MODO_MD ? 'Markdown — ' : 'Selección — ') + (exp.numero || exp.titulo || 'Expediente');
   if (exp.historicasFaltantes) aviso('No se pudieron leer las actuaciones históricas: pueden faltar las más viejas, y la numeración arrancaría más adelante.');
   if (exp.paginacionIncompleta) aviso('El recorrido de páginas se cortó antes de tiempo: pueden faltar actuaciones y la numeración puede no coincidir con el expediente completo.');
 
@@ -213,7 +243,7 @@ function armarFilas() {
     cb.checked = marcadas.has(i);
     cb.setAttribute('aria-label', 'Incluir la actuación ' + a.numero);
     tdC.appendChild(cb);
-    celda(tr, 'num', String(a.numero));
+    celda(tr, 'num', textoFojas(a.fojas));
     celda(tr, 'fecha', a.fecha || '');
     celda(tr, 'tipo', a.tipo || '');
     const tdD = celda(tr, 'desc', a.descripcion || (a.tipo ? '' : a.titulo || ''));
@@ -255,7 +285,7 @@ function actualizarCuenta() {
   $('cuenta').textContent = marcadas.size + ' de ' + actuaciones.length + ' seleccionadas' +
     (visibles !== actuaciones.length ? ' · ' + visibles + ' visibles con estos filtros' : '');
   $('btnGenerar').disabled = ocupado || !marcadas.size;
-  $('btnGenerar').textContent = 'Generar PDF con índice' + (marcadas.size ? ' (' + marcadas.size + ')' : '');
+  $('btnGenerar').textContent = (MODO_MD ? 'Exportar .md' : 'Generar PDF con índice') + (marcadas.size ? ' (' + marcadas.size + ')' : '');
 }
 
 // ─── PDF ────────────────────────────────────────────────────────────────
@@ -276,8 +306,54 @@ function nombreArchivo(t) {
   return String(t || 'expediente').replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 50);
 }
 
+// ─── Markdown ───────────────────────────────────────────────────────────
+function descargarTexto(texto, nombre) {
+  const url = URL.createObjectURL(new Blob([new TextEncoder().encode(texto)], { type: 'text/markdown;charset=utf-8' }));
+  chrome.downloads.download({ url, filename: nombre, saveAs: true }, () => setTimeout(() => URL.revokeObjectURL(url), 60000));
+}
+
+async function exportarMarkdown() {
+  const seudonimizar = $('mdSeud').checked;
+  const intervinientes = intervinientesLex(exp.intervinientes);
+  if (seudonimizar && !intervinientes.some(p => p.tipo !== 'FISCAL')) {
+    estado('Este expediente no tiene guardados los intervinientes: volvé a consultarlo en el SCW para que la seudonimización reconozca a las partes.', 'error');
+    return;
+  }
+  const elegidas = [...marcadas].sort((x, y) => x - y).map(i => actuaciones[i]);
+  const lista = [];
+  for (let k = 0; k < elegidas.length; k++) {
+    const a = elegidas[k];
+    estado('Leyendo actuaciones ' + (k + 1) + ' / ' + elegidas.length, 'cargando');
+    try {
+      const bytes = await bytesDe(a);
+      lista.push({ ...a, urlPublica: ORIGEN.enlacePie(a), bytes: esPdf(bytes) ? bytes : null, error: esPdf(bytes) ? null : 'no es un PDF válido (posible sesión vencida)' });
+    } catch (e) {
+      lista.push({ ...a, urlPublica: ORIGEN.enlacePie(a), bytes: null, error: e.message });
+    }
+  }
+  const r = await generarMarkdown({ numero: exp.numero, caratula: exp.caratula || exp.titulo, intervinientes },
+    lista, Object.assign({ seudonimizar, seleccion: { total: actuaciones.length }, origen: 'Infocivil Ebook DGN, desde el SCW', etiquetaFecha: 'Fecha' },
+      opcionesLimite($('mdLimite'), $('mdModo'))),
+    (n, total) => estado('Armando el Markdown… actuación ' + n + '/' + total, 'cargando'));
+  const nombres = nombresDeArchivo({ numero: exp.numero, caratula: exp.caratula || exp.titulo }, r, ' - seleccion');
+  const salida = archivosMarkdown(r, nombres.md, crearZip);
+  const url = URL.createObjectURL(salida.datos);
+  chrome.downloads.download({ url, filename: salida.nombre, saveAs: true }, () => setTimeout(() => URL.revokeObjectURL(url), 60000));
+  if (r.correspondencias) descargarTexto(r.correspondencias, nombres.correspondencias);
+  estado('✓ Markdown listo (' + r.actuaciones + ' de ' + actuaciones.length + ' actuaciones' + resumenLimite(r) +
+    (r.escaneadas ? ', ' + r.escaneadas + ' escaneadas sin texto' : '') +
+    (seudonimizar ? ', ' + r.seudonimos + ' seudónimos; revisá el texto antes de compartirlo' : '') + ').', 'ok');
+}
+
 $('btnGenerar').addEventListener('click', async () => {
   if (ocupado || !marcadas.size) return;
+  if (MODO_MD) {
+    ocupado = true;
+    actualizarCuenta();
+    try { await exportarMarkdown(); } catch (e) { estado('No se pudo armar el Markdown: ' + (e.message || e), 'error'); }
+    finally { ocupado = false; actualizarCuenta(); }
+    return;
+  }
   ocupado = true;
   actualizarCuenta();
   try {

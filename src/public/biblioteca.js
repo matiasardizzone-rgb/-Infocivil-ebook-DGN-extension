@@ -7,6 +7,7 @@ import * as db from '../lib/db.js';
 import { registrar, instalarCaptura } from '../lib/registro.js';
 import { verificarFirmaPDF } from '../lib/firma.js';
 import { exportarRespaldo, importarRespaldo, tamanioPdfs } from '../lib/respaldo.js';
+import { textoFojas } from '../lib/fojas.js';
 import { buscarEnPaginas, normalizarConMapa, normalizarConsulta, ocurrencias, rangoOriginal, esFojaSinTexto } from '../lib/busqueda.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('vendor/pdf.worker.min.js');
@@ -72,6 +73,7 @@ async function limpiarFichasVacias(expedientes) {
 }
 
 async function cargarBiblioteca() {
+  await db.limpiarTemporales((expActivo && expActivo.cid) || new URLSearchParams(location.search).get('abrir')).catch(() => {});
   const expedientes = await limpiarFichasVacias(await db.listarExpedientes());
   mostrarEspacioTotal();
   document.getElementById('libCount').textContent =
@@ -289,6 +291,13 @@ document.getElementById('btnFit').addEventListener('click', async () => {
   pages.forEach(p => { p.canvas = null; });
   await render(cur);
 });
+// En pantallas angostas (notebooks, monitores chicos) el lector abre en una
+// sola página: dos enfrentadas quedan demasiado chicas. Se cambia con el botón.
+if (window.innerWidth < 1100) {
+  modoUnaPagina = true;
+  const bp = document.getElementById('btnPaginas');
+  if (bp) bp.textContent = '📄 1 página';
+}
 document.getElementById('btnPaginas').addEventListener('click', async function () {
   // El ancho de la hoja cambia (una sola pasa a ocupar lo que antes
   // ocupaban dos): los canvases ya renderizados quedan con el tamaño
@@ -309,7 +318,7 @@ document.getElementById('btnDescargarDoc').addEventListener('click', () => {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 });
 document.getElementById('btnLimpiar').addEventListener('click', async () => {
-  const expedientes = await db.listarExpedientes();
+  const expedientes = await db.listarExpedientes({ incluirTemporales: true });
   if (!expedientes.length) return;
   if (!confirm('¿Eliminar TODOS los ' + expedientes.length + ' expedientes guardados en la biblioteca? Esto borra todos los PDFs locales y no se puede deshacer.')) return;
   for (const exp of expedientes) await db.eliminarExpediente(exp.cid);
@@ -540,14 +549,145 @@ const filtrosActivos = new Set();
 const normalizarTipo = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
 const idxFiltros = document.getElementById('idxFiltros');
 
+// ─── Colores por parte ─────────────────────────────────────────────────────
+// Mismos colores y clasificador que Infocivil Ebook Lex100 (src/lib/partes.js,
+// copiado tal cual). Diferencia: en Lex100 el presentante sale de la
+// descripción («Web-NOMBRE(CUIL)»); el SCW no lo informa, así que acá sale
+// del FIRMANTE del PDF del escrito (la firma que ya se verifica en segundo
+// plano, verificarFirmasEnSegundoPlano). Se cruza por CUIL contra el I.E.J.
+// de los letrados de la solapa Intervinientes, o por nombre. Solo escritos:
+// despachos, cédulas, etc. los firma el juzgado → sin color. Y a diferencia
+// de Lex100, un firmante que no es de ninguna parte queda sin color (en el
+// SCW también firman funcionarios).
+const partesActivas = new Set();
+const idxPartes = document.getElementById('idxPartes');
+let clasificadorPartes = null;
+let partesClasif = [];
+let coloreadasPorFirma = new Set();
+let temporizadorLeyenda = null;
+
+// Intervinientes guardados (consulta del SCW) → forma que espera partes.js.
+function partesDelExpediente(inter) {
+  if (!inter) return null;
+  const cuilDe = t => ((t || '').match(/\b\d{11}\b/) || [''])[0];
+  const partes = (inter.partes || []).map(p => ({
+    tipo: p.tipo || '', nombre: p.nombre || '',
+    letrados: (p.letrados || []).map(l => ({ nombre: l.nombre || '', cuil: cuilDe(l.iej) })),
+  }));
+  (inter.fiscales || []).forEach(f => partes.push({
+    tipo: 'FISCAL', nombre: f.fiscalia || '',
+    letrados: [{ nombre: (f.fiscal || '').replace(/^(DRA?\.?\s+)/i, '').replace(/\s*\(.*?\)\s*$/, '').trim(), cuil: cuilDe(f.iej) }],
+  }));
+  return partes;
+}
+
+// Leyenda de partes: un chip por parte con su color; tocarlo filtra el índice.
+function construirLeyendaPartes(leyenda, sinIntervinientes) {
+  idxPartes.innerHTML = '';
+  leyenda.forEach(e => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'parte-chip' + (partesActivas.has(e.clave) ? ' on' : '');
+    b.style.setProperty('--parte', e.color);
+    b.innerHTML = esc(e.titulo) + '<span class="n">' + e.cantidad + '</span>';
+    b.title = e.detalle + '\nTocá para mostrar solo estas actuaciones.';
+    b.addEventListener('click', () => {
+      if (partesActivas.has(e.clave)) partesActivas.delete(e.clave); else partesActivas.add(e.clave);
+      b.classList.toggle('on', partesActivas.has(e.clave));
+      aplicarFiltrosIndice();
+    });
+    idxPartes.appendChild(b);
+  });
+  if (sinIntervinientes && docsDb.some(d => /ESCRITO/i.test(d.tipo || ''))) {
+    const a = document.createElement('span');
+    a.className = 'aviso';
+    a.textContent = 'Para pintar los escritos por parte (actora, demandada…), volvé a consultar el expediente: así se leen sus intervinientes.';
+    idxPartes.appendChild(a);
+  }
+}
+
+function programarLeyendaPartes() {
+  clearTimeout(temporizadorLeyenda);
+  temporizadorLeyenda = setTimeout(() => {
+    construirLeyendaPartes(clasificadorPartes ? clasificadorPartes.leyenda() : [], !clasificadorPartes);
+  }, 300);
+}
+
+// Firmantes de un resultado de verificarFirmaPDF → [{ nombre, cuil }].
+function firmantesDe(resultado) {
+  return ((resultado && resultado.firmas) || [])
+    .filter(f => f && f.firmante && f.firmante !== '(sin nombre)')
+    .map(f => ({
+      nombre: String(f.firmante).replace(/\s*\(.*?\)\s*$/, '').replace(/^(DRA?\.?\s+)/i, '').replace(/[()[\]]/g, ' ').trim(),
+      cuil: f.cuil || (String(f.firmante).match(/\b\d{11}\b/) || [''])[0],
+    }));
+}
+
+// Pinta la actuación di según quién firmó el PDF (una sola vez por actuación).
+function colorearPorFirma(di) {
+  if (!clasificadorPartes || coloreadasPorFirma.has(di)) return;
+  const d = docsDb[di];
+  if (!d || !/ESCRITO/i.test(d.tipo || '')) return;
+  const resultado = firmasPorDoc[di];
+  if (!resultado) return; // todavía no se verificó
+  coloreadasPorFirma.add(di);
+  let parte = null;
+  for (const f of firmantesDe(resultado)) {
+    const porCuil = f.cuil && partesClasif.some(p => p.letrados.some(l => l.cuil === f.cuil));
+    // Formato que entiende partes.js: con CUIL conocido, el de un escrito web
+    // (busca por CUIL); si no, el de uno en papel (solo por nombre, y si no
+    // coincide con nadie devuelve null en vez de inventar un color).
+    const desc = porCuil ? '[01/01/2000 00:00 - Web-' + f.nombre + '(' + f.cuil + ')]' : f.nombre + ' [01/01/2000 00:00]';
+    parte = clasificadorPartes.clasificar('ESCRITO', desc);
+    if (parte) break;
+  }
+  if (!parte) return;
+  const it = idxList.querySelector('.index-item[data-di="' + di + '"]');
+  if (it) {
+    it.dataset.parte = parte.clave;
+    it.style.setProperty('--parte', parte.color);
+    it.title = parte.titulo;
+  }
+  programarLeyendaPartes();
+  if (partesActivas.size) aplicarFiltrosIndice();
+}
+
+// ─── DEO y DEOX ────────────────────────────────────────────────────────────
+// Mismos colores y criterio que Lex100 (src/lib/deo.js, copiado tal cual):
+// DEO = oficio electrónico interno del PJN (violeta), DEOX = con un organismo
+// externo (verde azulado). El SCW puede traer los dos con tipo «DEO»: es
+// DEOX si la descripción dice «Entidad Externa» o el origen es un código de
+// organismo (11 dígitos que empieza con 6). Los filtros DEO/DEOX usan esta
+// misma clasificación, así el chip y el color siempre coinciden.
+function claseDeo(d) {
+  const D = globalThis.InfocivilDeo;
+  const tipo = (d && d.tipo || '').trim();
+  if (/^DEOX\b/i.test(tipo)) return 'deox';
+  return D ? D.clasificarActuacion(tipo, '', (d.descripcion || '') + ' ' + (d.titulo || '')) : null;
+}
+function tipoParaFiltro(d) {
+  const t = normalizarTipo(d.tipo);
+  return claseDeo(d) === 'deox' && !/\bDEOX\b/.test(t) ? t.replace(/\bDEO\b/, 'DEOX') : t;
+}
+function aplicarColoresDeo(el, clase) {
+  const c = globalThis.InfocivilDeo && globalThis.InfocivilDeo.COLORES[clase];
+  if (!c) return;
+  el.dataset.deo = clase;
+  el.style.setProperty('--deo-fuerte', c.fuerte);
+  el.style.setProperty('--deo-suave', c.suave);
+  el.style.setProperty('--deo-borde', c.borde);
+  el.style.setProperty('--deo-texto', c.texto);
+}
+
 function construirFiltrosTipo() {
   idxFiltros.innerHTML = '';
   FILTROS_TIPO.forEach(f => {
-    const cant = docsDb.filter(d => f.re.test(normalizarTipo(d.tipo))).length;
+    const cant = docsDb.filter(d => f.re.test(tipoParaFiltro(d))).length;
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'filtro-chip';
     b.dataset.clave = f.clave;
+    if (f.clave === 'DEO' || f.clave === 'DEOX') aplicarColoresDeo(b, f.clave.toLowerCase());
     b.disabled = !cant;
     b.innerHTML = esc(f.clave) + '<span class="n">' + cant + '</span>';
     b.title = cant ? 'Mostrar solo las actuaciones de tipo ' + f.clave : 'No hay actuaciones de este tipo';
@@ -591,7 +731,8 @@ async function aplicarFiltrosIndice() {
     const di = +it.dataset.di;
     const okTexto = !q || it.dataset.buscar.includes(q) || enContenido.has(di);
     const okTipo = !activos.length || activos.some(f => f.re.test(it.dataset.tipoNorm));
-    const mostrar = okTexto && okTipo;
+    const okParte = !partesActivas.size || partesActivas.has(it.dataset.parte || '');
+    const mostrar = okTexto && okTipo && okParte;
     it.classList.toggle('filtrado', !mostrar);
     if (mostrar) visibles++;
     // Aviso "aparece en N fojas" solo cuando el texto está en el contenido y no en el título.
@@ -602,30 +743,44 @@ async function aplicarFiltrosIndice() {
       hit.textContent = '🔎 en ' + n + ' foja' + (n !== 1 ? 's' : '');
     } else if (hit) hit.remove();
   });
-  cuentaEl.textContent = (q || activos.length ? visibles + ' de ' + docsDb.length : docsDb.length) + sufijo;
+  cuentaEl.textContent = (q || activos.length || partesActivas.size ? visibles + ' de ' + docsDb.length : docsDb.length) + sufijo;
 }
 let temporizadorIdx = null;
 
 function buildIndex() {
   idxList.innerHTML = '';
   filtrosActivos.clear();
+  partesActivas.clear();
+  coloreadasPorFirma = new Set();
   construirFiltrosTipo();
+  partesClasif = partesDelExpediente(expActivo && expActivo.intervinientes) || [];
+  clasificadorPartes = partesClasif.length && globalThis.InfocivilPartes
+    ? globalThis.InfocivilPartes.crearClasificador(partesClasif) : null;
   document.getElementById('idxCount').textContent = docsDb.length + ' actuaciones · ' + pages.length + ' fojas';
   docsDb.forEach((d, di) => {
     const it = document.createElement('div');
     it.className = 'index-item' + (d.esHistorica ? ' hist' : '');
     it.dataset.di = di;
-    it.dataset.tipoNorm = normalizarTipo(d.tipo);
+    it.dataset.tipoNorm = tipoParaFiltro(d);
+    const deo = claseDeo(d);
     it.dataset.buscar = (String(di + 1) + ' ' + (d.tipo || '') + ' ' + (d.titulo || '') + ' ' + (d.fecha || '')).toLowerCase();
-    it.innerHTML = `<span class="index-num">${String(di + 1).padStart(3, '0')}</span>` +
+    // Cada actuación se identifica por sus fojas («fs. 91/93»); sin fojas, nada.
+    it.innerHTML = `<span class="index-num">${esc(textoFojas(d.fojas))}</span>` +
       `<div class="index-body">` +
-      (d.tipo ? `<div class="index-tipo">${esc(d.tipo)}</div>` : '') +
+      (d.tipo || deo ? `<div class="index-tipo">` +
+        (deo ? `<span class="deo-etiqueta" title="${deo === 'deox' ? 'DEOX: oficio electrónico con un organismo externo' : 'DEO: oficio electrónico interno del PJN'}">${deo.toUpperCase()}</span>` : '') +
+        `${esc(d.tipo || '')}</div>` : '') +
       `<div class="index-desc">${esc(d.titulo)}</div>` +
       (d.fecha ? `<div class="index-fecha">${esc(d.fecha)}</div>` : '') +
       `</div>`;
+    if (deo) aplicarColoresDeo(it, deo);
     it.addEventListener('click', () => irADoc(di)); // el panel es fijo ahora: no se cierra solo al navegar
     idxList.appendChild(it);
   });
+  // Las firmas ya verificadas (de otra apertura) pintan enseguida; el resto,
+  // a medida que termina verificarFirmasEnSegundoPlano.
+  docsDb.forEach((d, di) => colorearPorFirma(di));
+  construirLeyendaPartes(clasificadorPartes ? clasificadorPartes.leyenda() : [], !clasificadorPartes);
 }
 
 // Buscador del índice: filtra por número, tipo, título o fecha a medida
@@ -687,6 +842,7 @@ async function verificarFirmasEnSegundoPlano() {
     if (doc.firma && doc.firma.estado && doc.firma.estado !== 'error') {
       firmasPorDoc[di] = doc.firma;
       actualizarBadgeFirma(di);
+      colorearPorFirma(di);
       continue;
     }
     try {
@@ -705,6 +861,7 @@ async function verificarFirmasEnSegundoPlano() {
     // filtrar acá primero (antes solo miraba la izquierda, y la firma de
     // la derecha podía quedar sin actualizar).
     actualizarBadgeFirma(di);
+    colorearPorFirma(di);
   }
 }
 
@@ -766,6 +923,7 @@ async function renderCanvas(idx) {
     ctx.fillText('No se pudo leer esta foja.', 300, 400);
     ctx.fillText('Probá "Chequear novedades" para volver a descargarla.', 300, 432);
     pg.canvas = c; pg.textLayerEl = null; pg.escala = 1;
+    pg.anchoCss = c.width; pg.altoCss = c.height;
     return pg;
   }
 
@@ -789,10 +947,17 @@ async function renderCanvas(idx) {
 
   const vp = page.getViewport({ scale });
   pg.escala = scale; // para la capa de texto (--scale-factor, ver pintarHoja)
+  // Nitidez: con el escalado de Windows (125 %, 150 %) o una pantalla
+  // Retina, cada punto de la página ocupa más de un píxel real. Si el
+  // canvas se dibuja al tamaño en puntos, el navegador lo estira y la
+  // letra sale borrosa. Se dibuja con la densidad real de la pantalla y
+  // se muestra al tamaño en puntos (pg.anchoCss × pg.altoCss).
+  const vpDibujo = page.getViewport({ scale: scale * densidadDibujo(vp) });
   const canvas = document.createElement('canvas');
-  canvas.width = vp.width; canvas.height = vp.height;
-  await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+  canvas.width = Math.floor(vpDibujo.width); canvas.height = Math.floor(vpDibujo.height);
+  await page.render({ canvasContext: canvas.getContext('2d'), viewport: vpDibujo }).promise;
   pg.canvas = canvas;
+  pg.anchoCss = Math.floor(vp.width); pg.altoCss = Math.floor(vp.height);
 
   // Capa de texto invisible superpuesta al canvas, para poder seleccionar
   // y copiar texto — antes el libro solo mostraba una imagen (el canvas
@@ -810,6 +975,18 @@ async function renderCanvas(idx) {
     pg.textLayerEl = null;
   }
   return pg;
+}
+
+// Cuántos píxeles reales por punto se dibuja cada foja: la densidad de la
+// pantalla (1 en un monitor común sin escalado, 1,25 o 1,5 con el
+// escalado de Windows, 2 en Retina), con un tope de píxeles por foja para
+// no agotar la memoria en los equipos de 32 bits.
+const MAX_PIXELES_FOJA = 8e6;
+function densidadDibujo(vp) {
+  let d = Math.min(Math.max(window.devicePixelRatio || 1, 1), 3);
+  const area = vp.width * vp.height;
+  if (area * d * d > MAX_PIXELES_FOJA) d = Math.max(1, Math.sqrt(MAX_PIXELES_FOJA / area));
+  return d;
 }
 
 // Copia los píxeles ya renderizados a un canvas nuevo (barato: no vuelve a
@@ -841,12 +1018,15 @@ function ajustarCapaTexto(box) {
   if (!capa || !canvas || !escala) return;
   const r = box.getBoundingClientRect();
   if (!r.width || !r.height) return;
+  // Tamaño en puntos de la foja (no los píxeles del canvas, que pueden
+  // ser más por la densidad de la pantalla: ver densidadDibujo).
+  const ancho = +box.dataset.ancho || canvas.width, alto = +box.dataset.alto || canvas.height;
   capa.style.setProperty('--scale-factor', String(escala));
   capa.style.right = 'auto'; capa.style.bottom = 'auto';
-  capa.style.width = canvas.width + 'px';
-  capa.style.height = canvas.height + 'px';
+  capa.style.width = ancho + 'px';
+  capa.style.height = alto + 'px';
   capa.style.transformOrigin = '0 0';
-  capa.style.transform = 'scale(' + (r.width / canvas.width) + ',' + (r.height / canvas.height) + ')';
+  capa.style.transform = 'scale(' + (r.width / ancho) + ',' + (r.height / alto) + ')';
 }
 
 function pintarHoja(colEl, pg, indice) {
@@ -868,13 +1048,29 @@ function pintarHoja(colEl, pg, indice) {
   // max-width/max-height:100% del CSS (ver biblioteca.html). Eso
   // garantiza que la capa de texto quede exactamente encima del canvas
   // a cualquier zoom, sin tener que medir nada por JS.
+  // Con un zoom elegido a mano (no «Ajustar»), la foja va a su tamaño y, si
+  // no entra, se desplaza: si el CSS la achicara para que entre, lo haría
+  // por separado en ancho y en alto y la página se deformaría (se veía
+  // aplastada pasado el 100 %, peor en pantallas chicas).
+  wrap.classList.toggle('manual-zoom', !!zoomManual);
   const box = document.createElement('div');
   box.className = 'page-box';
   box.dataset.escala = String(pg.escala || 0);
-  box.style.width = pg.canvas.width + 'px';
-  box.style.height = pg.canvas.height + 'px';
+  const anchoCss = pg.anchoCss || pg.canvas.width, altoCss = pg.altoCss || pg.canvas.height;
+  box.dataset.ancho = String(anchoCss); box.dataset.alto = String(altoCss);
+  box.style.width = anchoCss + 'px';
+  box.style.height = altoCss + 'px';
   box.appendChild(clonarCanvas(pg.canvas));
-  if (pg.textLayerEl) box.appendChild(pg.textLayerEl.cloneNode(true));
+  if (pg.textLayerEl) {
+    const capa = pg.textLayerEl.cloneNode(true);
+    // Igual que el visor de pdf.js: un bloque al final de la capa que,
+    // mientras se selecciona, cubre toda la foja. Así arrastrar por los
+    // espacios entre renglones sigue la selección en vez de saltar.
+    const fin = document.createElement('div');
+    fin.className = 'endOfContent';
+    capa.appendChild(fin);
+    box.appendChild(capa);
+  }
   wrap.appendChild(box);
   // pdf.js 3.x dimensiona la letra de la capa de texto con la variable CSS
   // --scale-factor; sin ella la letra queda en el tamaño por defecto y la
@@ -886,7 +1082,7 @@ function pintarHoja(colEl, pg, indice) {
   if (busq.consulta) resaltarEnHoja(box, pg);
   const doc = pg.doc;
   const ref = colEl.querySelector('.lh-ref');
-  ref.textContent = `Act. ${pg.di + 1} · ${doc.titulo} · pág ${pg.p}`;
+  ref.textContent = [textoFojas(doc.fojas), doc.titulo, 'pág ' + pg.p].filter(Boolean).join(' · ');
   ref.title = ref.textContent;
   colEl.querySelector('.lh-flag').classList.toggle('on', flags.some(f => f.page === indice));
 
@@ -1191,7 +1387,7 @@ function renderResultadosBusqueda(r, sinTexto, totalFojas) {
     it.className = 'busq-item';
     const ref = document.createElement('div');
     ref.className = 'busq-ref';
-    ref.textContent = 'Act. ' + (res.di + 1) + ' · ' + (doc.tipo || doc.titulo || '') + ' · pág ' + res.p + (res.cantidad > 1 ? '  (' + res.cantidad + ')' : '');
+    ref.textContent = [textoFojas(doc.fojas), doc.tipo || doc.titulo || '', 'pág ' + res.p].filter(Boolean).join(' · ') + (res.cantidad > 1 ? '  (' + res.cantidad + ')' : '');
     ref.title = (doc.titulo || '') + (doc.fecha ? ' — ' + doc.fecha : '');
     const frag = document.createElement('div');
     frag.className = 'busq-frag';
@@ -1292,15 +1488,62 @@ function resaltarVisibles() {
 }
 
 let dragStartX = null;
-stageEl.addEventListener('pointerdown', e => { dragStartX = e.clientX; stageEl.classList.add('dragging'); });
+// Fin de una selección de texto (aunque el mouse se suelte fuera de la foja).
+document.addEventListener('pointerup', () => document.querySelectorAll('.textLayer.selecting').forEach(c => c.classList.remove('selecting')));
+stageEl.addEventListener('pointerdown', e => {
+  // Sobre las letras de la foja, arrastrar es seleccionar texto para
+  // copiarlo: no da vuelta la hoja. Tampoco sobre los botones.
+  // Toda la foja (no solo las letras) es para seleccionar: la hoja se da
+  // vuelta arrastrando desde el margen, o con las flechas.
+  if (e.button !== 0 || e.target.closest('.page-box, button, input, select, .flag-pop, .texto-pop')) {
+    dragStartX = null;
+    const capa = e.target.closest('.textLayer');
+    if (capa && e.button === 0) capa.classList.add('selecting');
+    return;
+  }
+  dragStartX = e.clientX; stageEl.classList.add('dragging');
+});
 stageEl.addEventListener('pointerup', e => {
   stageEl.classList.remove('dragging');
   if (modoContinuo) { dragStartX = null; return; } // en continuo se scrollea; arrastrar es seleccionar texto
   if (dragStartX === null) return;
+  // Si el arrastre terminó con texto seleccionado, se quería copiar.
+  const sel = window.getSelection();
+  if (sel && !sel.isCollapsed && String(sel).trim()) { dragStartX = null; return; }
   const dx = e.clientX - dragStartX; dragStartX = null;
   if (dx < -60) goTo(cur + paso(), 'next'); else if (dx > 60) goTo(cur - paso(), 'prev');
 });
 stageEl.addEventListener('pointerleave', () => { stageEl.classList.remove('dragging'); dragStartX = null; });
+
+// Un clic simple sobre la foja (sin arrastrar ni seleccionar) da vuelta la
+// hoja, como antes de la 1.22.8: en la mitad derecha del libro, siguiente;
+// en la izquierda, anterior. Arrastrar sigue siendo seleccionar texto. Se
+// espera un instante por si es un doble o triple clic (que selecciona una
+// palabra o un renglón) y, si al final quedó texto seleccionado, no se pasa.
+let clicFoja = null, esperaClicFoja = null;
+stageEl.addEventListener('pointerdown', e => {
+  clearTimeout(esperaClicFoja);
+  clicFoja = (e.button === 0 && !modoContinuo && e.target.closest('.page-box') &&
+      !e.target.closest('a, button, input, select, .flag-pop, .texto-pop'))
+    ? { x: e.clientX, y: e.clientY, t: Date.now() } : null;
+});
+stageEl.addEventListener('pointerup', e => {
+  const c = clicFoja; clicFoja = null;
+  if (!c || modoContinuo || e.detail > 1) return;
+  if (Math.abs(e.clientX - c.x) > 5 || Math.abs(e.clientY - c.y) > 5 || Date.now() - c.t > 500) return;
+  // Mitad del libro: entre el borde izquierdo de la primera foja y el
+  // derecho de la última (sirve para una o dos páginas).
+  const cajas = [...stageEl.querySelectorAll('.page-box')].map(b => b.getBoundingClientRect()).filter(r => r.width > 0);
+  if (!cajas.length) return;
+  const medio = (Math.min(...cajas.map(r => r.left)) + Math.max(...cajas.map(r => r.right))) / 2;
+  const adelante = e.clientX >= medio;
+  esperaClicFoja = setTimeout(() => {
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && String(sel).trim()) return;
+    goTo(adelante ? cur + paso() : cur - paso(), adelante ? 'next' : 'prev');
+  }, 280);
+});
+stageEl.addEventListener('dblclick', () => clearTimeout(esperaClicFoja));
 
 // ─────────────────────────── ÍNDICE DESLIZABLE ───────────────────────────
 const idxPanel = document.getElementById('idxPanel');
@@ -1334,6 +1577,92 @@ stageEl.addEventListener('click', e => {
   } else {
     window.open(url, '_blank');
   }
+});
+
+// ─────────────────────────── COPIAR EL TEXTO ───────────────────────────
+// Texto de una foja: el ya extraído para la búsqueda si está, o se lee
+// del PDF en el momento. Las fojas escaneadas (una imagen) no tienen texto.
+async function textoDeFoja(di, p) {
+  if (textosPorDoc && textosPorDoc[di]) return textosPorDoc[di][p - 1] || '';
+  const doc = docsDb[di];
+  if (doc && Array.isArray(doc.textoPaginas) && doc.textoPaginas[p - 1] != null) return doc.textoPaginas[p - 1];
+  const pdf = await obtenerPdf(di);
+  const tc = await (await pdf.getPage(p)).getTextContent();
+  return tc.items.map(it => (it.str || '') + (it.hasEOL ? '\n' : ' ')).join('');
+}
+// Limpia el texto para pegarlo en un procesador: sin espacios repetidos
+// ni renglones en blanco de más.
+function limpiarTexto(t) {
+  return String(t || '').replace(/[ \t\u00a0]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+function encabezadoActuacion(di) {
+  const doc = docsDb[di] || {};
+  return '— ' + [textoFojas(doc.fojas), doc.titulo, doc.fecha].filter(Boolean).join(' · ') + ' —';
+}
+const textoPop = document.getElementById('textoPop');
+const estadoTextoEl = document.getElementById('textoEstado');
+function estadoTexto(msg, error) {
+  estadoTextoEl.textContent = msg || '';
+  estadoTextoEl.classList.toggle('error', !!error);
+}
+async function copiarAlPortapapeles(texto, cuantas) {
+  if (!texto) { estadoTexto('No hay texto para copiar: es una imagen escaneada. Abrila con ↗ si necesitás verla ampliada.', true); return; }
+  try {
+    await navigator.clipboard.writeText(texto);
+    estadoTexto('✓ Copiado (' + cuantas + '). Pegalo con Ctrl+V.');
+  } catch (err) {
+    estadoTexto('No se pudo copiar: ' + (err && err.message || err), true);
+  }
+}
+document.getElementById('btnTexto').addEventListener('click', e => {
+  e.stopPropagation();
+  estadoTexto('');
+  textoPop.classList.toggle('open');
+});
+document.addEventListener('click', e => {
+  if (!textoPop.contains(e.target) && e.target.id !== 'btnTexto') textoPop.classList.remove('open');
+});
+document.getElementById('textoFojas').addEventListener('click', async () => {
+  const idx = [cur, cur + 1].slice(0, paso()).filter(i => pages[i]);
+  if (!idx.length) return;
+  estadoTexto('⏳ Leyendo…');
+  try {
+    const partes = [];
+    for (const i of idx) partes.push(limpiarTexto(await textoDeFoja(pages[i].di, pages[i].p)));
+    await copiarAlPortapapeles(partes.filter(Boolean).join('\n\n'), idx.length === 1 ? 'la foja' : 'las dos fojas');
+  } catch (err) { estadoTexto('No se pudo leer el texto: ' + (err && err.message || err), true); }
+});
+document.getElementById('textoActuacion').addEventListener('click', async () => {
+  if (!pages[cur]) return;
+  const di = pages[cur].di, n = paginasPorDoc[di] || 0;
+  estadoTexto('⏳ Leyendo…');
+  try {
+    const partes = [];
+    for (let p = 1; p <= n; p++) partes.push(limpiarTexto(await textoDeFoja(di, p)));
+    await copiarAlPortapapeles(partes.filter(Boolean).join('\n\n'), 'la actuación, ' + n + (n === 1 ? ' página' : ' páginas'));
+  } catch (err) { estadoTexto('No se pudo leer el texto: ' + (err && err.message || err), true); }
+});
+document.getElementById('textoExpediente').addEventListener('click', async () => {
+  estadoTexto('⏳ Leyendo el texto de todo el expediente…');
+  try {
+    const textos = await asegurarTextos();
+    const titulo = [expActivo && expActivo.numero, expActivo && expActivo.caratula].filter(Boolean).join(' — ');
+    const bloques = [titulo];
+    let sinTexto = 0;
+    docsDb.forEach((doc, di) => {
+      const cuerpo = limpiarTexto((textos[di] || []).join('\n\n'));
+      if (!cuerpo) sinTexto++;
+      bloques.push(encabezadoActuacion(di) + '\n\n' + (cuerpo || '[Sin texto: documento escaneado]'));
+    });
+    const blob = new Blob(['\ufeff' + bloques.join('\n\n\n')], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = sanitizarNombre((expActivo && (expActivo.numero || expActivo.caratula)) || 'expediente') + ' - texto.txt';
+    a.style.display = 'none';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    estadoTexto('✓ Descargado.' + (sinTexto ? ' ' + sinTexto + ' actuación' + (sinTexto === 1 ? '' : 'es') + ' sin texto (escaneadas).' : ''));
+  } catch (err) { estadoTexto('No se pudo armar el texto: ' + (err && err.message || err), true); }
 });
 
 // ─────────────────────────── BANDERITAS LIBRES (persistentes de verdad) ───────────────────────────
@@ -1438,9 +1767,19 @@ stageEl.addEventListener('click', e => {
 document.addEventListener('click', e => {
   if (!flagPop.contains(e.target) && e.target !== btnFlag && !e.target.closest('.lh-flag')) flagPop.classList.remove('open');
 });
+// Leer no guarda, pero trabajar sí: al poner una banderita (con o sin
+// comentario) en un expediente temporal, pasa solo a Mis expedientes, con un
+// aviso. (Además, limpiarTemporales nunca borra uno con banderitas.)
+async function guardarPorBanderita() {
+  if (!expActivo || !expActivo.temporal) return;
+  expActivo = (await db.actualizarEstadoExpediente(expActivo.cid, { temporal: false })) || expActivo;
+  avisoApertura('✓ Se agregó a Mis expedientes porque le pusiste una banderita.');
+  setTimeout(() => avisoApertura(''), 4000);
+}
 document.getElementById('flagSave').addEventListener('click', async () => {
   const label = document.getElementById('flagLabel').value.trim();
   const pagina = paginaObjetivoFlag;
+  await guardarPorBanderita();
   const guardado = await db.guardarMarcador({ cid: expActivo.cid, ...lugarDeFoja(pagina), label, color: selColor });
   flags = flags.filter(f => f.page !== pagina);
   flags.push({ ...guardado, page: pagina });
@@ -1644,7 +1983,10 @@ async function mostrarContinuo(i) {
   stageEl.classList.add('con-continuo');
   continuoEl.hidden = false;
   continuoEl.innerHTML = '';
-  altoHojaContinuo = Math.max(300, stageEl.clientHeight - 20);
+  // Con zoom a mano, cada hoja mide lo que la foja ampliada (A4: 842 puntos
+  // de alto, más encabezado y pie); si no, el alto de la pantalla.
+  continuoEl.classList.toggle('zoom-manual', !!zoomManual);
+  altoHojaContinuo = Math.max(300, stageEl.clientHeight - 20, zoomManual ? Math.round(zoomManual * 842) + 70 : 0);
   const frag = document.createDocumentFragment();
   for (let k = 0; k < pages.length; k++) frag.appendChild(plantillaHojaContinuo(k));
   continuoEl.appendChild(frag);

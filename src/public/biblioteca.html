@@ -162,6 +162,8 @@
   .continuo{position:absolute;inset:0;z-index:5;overflow-y:auto;overflow-x:hidden;
     background:var(--paper-2);padding:10px 0;scroll-behavior:auto}
   .continuo[hidden]{display:none}
+  .continuo.zoom-manual{overflow-x:auto}
+  .continuo.zoom-manual .leaf-col{max-width:none}
   .continuo .leaf-col{flex:none;max-width:1100px;margin:0 auto 12px;
     box-shadow:0 2px 6px rgba(0,0,0,.18);border-radius:3px;overflow:hidden}
   .continuo .leaf{flex:1;box-shadow:none}
@@ -253,7 +255,10 @@
   /* Ni top:0 ni bottom:0 — antes tapaba los botones del encabezado/pie de
      cada hoja (copiar/abrir/marcar), que viven en esas franjas desde que
      cada hoja tiene los suyos propios. Se achica para dejarlas afuera. */
-  .nav-zone{position:absolute;top:34px;bottom:28px;width:22%;z-index:3;cursor:pointer}
+  /* Zonas para pasar de hoja con un clic: solo una franja angosta en el
+     borde del libro. Antes ocupaban el 22 % de cada lado, tapaban el texto
+     de la foja con la manito y no dejaban seleccionarlo. */
+  .nav-zone{position:absolute;top:34px;bottom:28px;width:26px;z-index:3;cursor:pointer}
   .nav-zone.l{left:0}
   .nav-zone.r{right:0}
   .nav-zone:hover::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,rgba(0,0,0,.05),transparent)}
@@ -351,9 +356,33 @@
   .filtro-chip:hover:not(:disabled){border-color:var(--accent)}
   .filtro-chip.on{background:var(--cover-navy);border-color:var(--cover-navy);color:#fff}
   .index-hits{font:600 10px 'IBM Plex Mono',monospace;color:var(--accent);margin-top:2px}
+  /* Colores por parte (src/lib/partes.js, los mismos de Lex100): fondo de la
+     parte que presentó el escrito; al pasar o al estar en la actuación, un
+     velo azul encima para que se note igual. */
+  .index-item[data-parte]{background-color:var(--parte)}
+  .index-item[data-parte]:hover{background-image:linear-gradient(rgba(30,168,168,.07),rgba(30,168,168,.07))}
+  .index-item[data-parte].on{background-color:var(--parte);background-image:linear-gradient(rgba(30,168,168,.12),rgba(30,168,168,.12))}
+  /* DEO y DEOX (src/lib/deo.js, los mismos colores de Lex100): raya a la
+     izquierda, fondo suave y etiqueta; los colores llegan como variables. */
+  .index-item[data-deo]{background-color:var(--deo-suave);box-shadow:inset 4px 0 0 var(--deo-fuerte)}
+  .index-item[data-deo]:hover{background-image:linear-gradient(rgba(30,168,168,.07),rgba(30,168,168,.07))}
+  .index-item[data-deo].on{background-color:var(--deo-suave);background-image:linear-gradient(rgba(30,168,168,.12),rgba(30,168,168,.12))}
+  .deo-etiqueta{display:inline-block;margin-right:6px;padding:0 6px;border-radius:8px;font:bold 9.5px/15px Arial,sans-serif;
+    color:#fff;background:var(--deo-fuerte);vertical-align:1px;letter-spacing:.02em}
+  .filtro-chip[data-deo]:not(:disabled){border-color:var(--deo-borde);background:var(--deo-suave);color:var(--deo-texto)}
+  .filtro-chip[data-deo].on{background:var(--deo-fuerte);border-color:var(--deo-fuerte);color:#fff}
+  .index-partes{padding:0 18px 10px;display:flex;flex-wrap:wrap;gap:6px;flex-shrink:0}
+  .index-partes:empty{display:none}
+  .parte-chip{font:600 10.5px 'IBM Plex Sans',Arial,sans-serif;padding:3px 9px;border-radius:999px;
+    border:1px solid rgba(0,0,0,.12);background:var(--parte);color:var(--ink);cursor:pointer;max-width:100%;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .parte-chip:hover{border-color:var(--accent)}
+  .parte-chip.on{border-color:var(--cover-navy);box-shadow:inset 0 0 0 1px var(--cover-navy)}
+  .parte-chip .n{font-weight:400;opacity:.75;margin-left:3px}
+  .index-partes .aviso{font-size:10.5px;color:var(--ink-soft)}
   .filtro-chip:disabled{opacity:.4;cursor:default}
   .filtro-chip .n{font-weight:400;opacity:.75;margin-left:3px}
-  .index-num{font-family:'IBM Plex Mono',monospace;font-size:10.5px;font-weight:600;color:var(--ink-soft);min-width:24px;flex-shrink:0}
+  .index-num{font-family:'IBM Plex Mono',monospace;font-size:10.5px;font-weight:600;color:var(--ink-soft);min-width:24px;flex-shrink:0;white-space:nowrap}
   .index-body{min-width:0}
   .index-tipo{font-weight:700;color:var(--ink);text-transform:uppercase;font-size:11px}
   .index-desc{color:var(--ink-soft)}
@@ -379,6 +408,15 @@
      colgando del borde inferior del libro, abría hacia arriba. */
   .flag-pop{position:absolute;top:34px;left:0;width:210px;background:#fffdf6;border:1px solid var(--paper-shadow);border-radius:8px;box-shadow:0 10px 26px rgba(0,0,0,.4);padding:12px;z-index:30;display:none}
   .flag-pop.open{display:block}
+  .texto-pop{width:250px;left:auto;right:0}
+  /* Al seleccionar el texto de la foja no se arrastran la cabecera ni el pie */
+  .leaf-head,.leaf-foot{user-select:none}
+  .texto-pop .tp-op{display:block;width:100%;text-align:left;border:1px solid var(--paper-shadow);background:#fff;color:var(--ink);padding:7px 9px;border-radius:5px;font-size:11.5px;cursor:pointer;margin-bottom:6px;font-family:'Segoe UI',system-ui,Arial,sans-serif}
+  .texto-pop .tp-op:hover{background:#f3eee2}
+  .texto-pop .tp-nota{font-size:10.5px;color:var(--ink-soft);line-height:1.35;margin-top:2px}
+  .texto-pop .tp-estado{font-size:11px;color:#1b6e3a;margin-top:6px;line-height:1.35}
+  .texto-pop .tp-estado:empty{display:none}
+  .texto-pop .tp-estado.error{color:#b3261e}
   .flag-pop .fp-title{font-size:10.5px;font-weight:700;color:var(--ink-soft);text-transform:uppercase;letter-spacing:.4px;margin-bottom:8px}
   .flag-pop input[type=text]{width:100%;border:1px solid var(--paper-shadow);border-radius:5px;padding:6px 8px;font-family:'Inter',sans-serif;font-size:11.5px;margin-bottom:9px;color:var(--ink)}
   .fp-colors{display:flex;gap:7px;margin-bottom:10px}
@@ -452,13 +490,18 @@
   .page-box{position:relative;max-width:100%;max-height:100%;box-shadow:0 1px 3px rgba(0,0,0,.15)}
   .page-box canvas{display:block;width:100%;height:100%}
   .pdf-canvas-wrap.manual-zoom{justify-content:flex-start;align-items:flex-start}
-  .pdf-canvas-wrap.manual-zoom .page-box{max-width:none;max-height:none}
+  /* margin:auto: centrada si entra; si no entra, arranca del borde y se desplaza sin cortarse (justify-content:center la cortaría a la izquierda). */
+  .pdf-canvas-wrap.manual-zoom .page-box{max-width:none;max-height:none;margin:auto;flex-shrink:0}
   /* Capa de texto de pdf.js (mínima, basada en su pdf_viewer.css): spans
      transparentes posicionados encima del canvas, para poder seleccionar
      y copiar. cursor:text además avisa visualmente que se puede. */
-  .textLayer{position:absolute;inset:0;overflow:hidden;line-height:1;text-align:initial;user-select:text}
+  .textLayer{position:absolute;inset:0;z-index:2;overflow:hidden;line-height:1;text-align:initial;user-select:text}
   .textLayer span,.textLayer br{color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0% 0%}
   .textLayer ::selection{background:rgba(30,168,168,.35)}
+  /* Sobre la foja, cursor de texto (no la manito de arrastrar la hoja) */
+  .page-box,.page-box canvas,.textLayer{cursor:text}
+  .textLayer .endOfContent{display:block;position:absolute;inset:100% 0 0;z-index:-1;cursor:default;user-select:none}
+  .textLayer.selecting .endOfContent{top:0}
 
   /* Membrete compacto para el visor real (PDFs de verdad, no la maqueta) */
   /* Ahora afuera de la hoja (una sola cabecera/pie para el par de páginas,
@@ -483,6 +526,7 @@
       <div class="barra-acciones">
         <a class="barra-link" href="inicio.html">Nueva consulta</a>
         <!-- Variante DGN: sin enlace a Diagnóstico (la página sigue en src/public/diagnostico.html para soporte). -->
+        <a class="barra-link" href="manual.html" target="_blank" rel="noopener" title="Manual de uso de la extensión">Manual de uso</a>
       </div>
     </div>
   </header>
@@ -527,6 +571,7 @@
     </div>
     <div class="index-search"><input id="idxSearch" type="text" placeholder="Buscar en el índice..."></div>
     <div class="index-filtros" id="idxFiltros" role="group" aria-label="Filtrar por tipo de actuación"></div>
+    <div class="index-partes" id="idxPartes" role="group" aria-label="Filtrar por parte"></div>
     <div class="index-list" id="idxList"></div>
   </div>
 
@@ -581,6 +626,17 @@
               <button class="danger" id="flagRemove" style="display:none">Quitar</button>
               <button class="primary" id="flagSave">Guardar</button>
             </div>
+          </div>
+        </div>
+        <div class="flag-btn-wrap">
+          <button class="idx-btn" id="btnTexto" title="Copiar el texto de la foja, de la actuación o de todo el expediente">📋 Texto</button>
+          <div class="flag-pop texto-pop" id="textoPop">
+            <div class="fp-title">Llevarse el texto</div>
+            <button type="button" class="tp-op" id="textoFojas">Copiar las fojas que estoy viendo</button>
+            <button type="button" class="tp-op" id="textoActuacion">Copiar toda esta actuación</button>
+            <button type="button" class="tp-op" id="textoExpediente">Descargar todo el expediente (.txt)</button>
+            <div class="tp-nota">También podés seleccionar con el mouse sobre la foja y copiar con Ctrl+C.</div>
+            <div class="tp-estado" id="textoEstado"></div>
           </div>
         </div>
         <button class="idx-btn" id="btnBuscarTexto" title="Buscar una palabra o frase dentro del expediente (Ctrl+F)">🔎 Buscar</button>
@@ -638,6 +694,8 @@
 
 <script src="../../vendor/pdf.min.js"></script>
 <script src="../../vendor/forge.min.js"></script>
+<script src="../lib/deo.js"></script>
+<script src="../lib/partes.js"></script>
 <script type="module" src="biblioteca.js"></script>
 </body>
 </html>

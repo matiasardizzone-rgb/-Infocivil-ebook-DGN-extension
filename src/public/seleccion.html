@@ -26,7 +26,7 @@
   .sel-tabla td { padding: 6px 8px; border-bottom: 1px solid var(--borde-suave); vertical-align: top; }
   .sel-tabla tr.marcada td { background: #f3f8ff; }
   .sel-tabla tr.oculta { display: none; }
-  .sel-tabla td.num { color: var(--texto-tenue); white-space: nowrap; text-align: right; width: 42px; }
+  .sel-tabla td.num { color: var(--texto-suave); white-space: nowrap; width: 72px; }
   .sel-tabla td.fecha { white-space: nowrap; width: 86px; }
   .sel-tabla td.tipo { width: 190px; }
   .sel-tabla td.check { width: 30px; text-align: center; }
@@ -37,6 +37,8 @@
   .sel-marca--flag { background: #fde8e8; color: #9b1c1c; }
   .sel-pie { position: sticky; bottom: 0; background: var(--fondo); padding: 12px 0 4px; margin-top: 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
   .sel-ayuda { font-size: 12px; color: var(--texto-tenue); }
+  .sel-seud { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+  .sel-seud .sel-ayuda { font-weight: 400; }
 </style>
 </head>
 <body>
@@ -53,6 +55,7 @@
     </div>
     <div class="barra-acciones">
       <a class="barra-link" href="biblioteca.html">Mis expedientes</a>
+      <a class="barra-link" href="manual.html" target="_blank" rel="noopener" title="Manual de uso de la extensión">Manual de uso</a>
     </div>
   </div>
 </header>
@@ -61,7 +64,7 @@
   <div class="exp-cabecera">
     <div class="exp-id" id="expId"></div>
     <div class="exp-caratula" id="expCaratula">Cargando actuaciones…</div>
-    <div class="exp-meta">PDF de actuaciones seleccionadas, con índice hipervinculado interno (sin enlaces al SCW). Cada actuación conserva su número en el expediente completo.</div>
+    <div class="exp-meta" id="expMeta">PDF de actuaciones seleccionadas, con índice hipervinculado interno (sin enlaces al SCW). Cada actuación conserva su número en el expediente completo.</div>
   </div>
 
   <div id="avisos"></div>
@@ -87,16 +90,32 @@
   </div>
 
   <table class="sel-tabla">
-    <thead><tr><th></th><th>N.º</th><th>Fecha</th><th>Tipo</th><th>Descripción</th></tr></thead>
+    <thead><tr><th></th><th>Fojas</th><th>Fecha</th><th>Tipo</th><th>Descripción</th></tr></thead>
     <tbody id="filas"></tbody>
   </table>
 
   <div class="sel-pie">
     <button class="boton-primario" id="btnGenerar" type="button" disabled>Generar PDF con índice</button>
+    <span class="sel-seud" id="mdLimiteFila" hidden>Tamaño máximo
+      <select id="mdLimite">
+          <option value="0">sin límite</option>
+          <option value="20000">20.000 caracteres (≈ 6.000 tokens)</option>
+          <option value="30000">30.000 caracteres (≈ 9.000 tokens)</option>
+          <option value="40000">40.000 caracteres (≈ 12.000 tokens)</option>
+          <option value="50000">50.000 caracteres (≈ 15.000 tokens)</option>
+      </select>
+      <select id="mdModo" hidden>
+          <option value="recortar">dejar las actuaciones más recientes</option>
+          <option value="partes">dividir en varios archivos</option>
+      </select>
+    </span>
+    <label class="sel-seud" id="mdSeudFila" hidden><input type="checkbox" id="mdSeud"> Seudonimizado <span class="sel-ayuda">(descarga además la tabla de correspondencias)</span></label>
     <div class="estado" id="estado"></div>
   </div>
 </main>
 
+<!-- pdf.js: para leer el texto de los documentos al exportar en Markdown. -->
+<script src="../../vendor/pdf.min.js"></script>
 <script type="module" src="seleccion.js"></script>
 </body>
 </html>

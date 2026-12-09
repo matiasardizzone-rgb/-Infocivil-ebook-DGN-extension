@@ -109,6 +109,14 @@ async function guardarExpediente(meta) {
     // borrarlo — evita que se pierdan silenciosamente en un guardado que
     // no tenía por qué tocarlos.
     vinculados: meta.vinculados !== undefined ? meta.vinculados : ((existente && existente.vinculados) || []),
+    // Partes, letrados y fiscales (solapa "Intervinientes"). Mismo criterio
+    // que vinculados: si no viene, se conserva lo guardado.
+    intervinientes: meta.intervinientes !== undefined ? meta.intervinientes : ((existente && existente.intervinientes) || null),
+    // Leer no guarda: «Leer como libro» deja el expediente «temporal» (sirve
+    // para el libro y los módulos, pero no aparece en Mis expedientes) hasta
+    // que el usuario lo agrega o le pone una banderita. Los temporales sin
+    // banderitas se borran a las 24 h (limpiarTemporales).
+    temporal: meta.temporal !== undefined ? !!meta.temporal : !!(existente && existente.temporal),
   };
   await reqToPromise(store.put(registro));
   return registro;
@@ -120,12 +128,32 @@ async function obtenerExpediente(cid) {
   return reqToPromise(store.get(cid));
 }
 
-async function listarExpedientes() {
+// Por defecto solo los de Mis expedientes (sin los temporales).
+async function listarExpedientes(opciones) {
   const db = await openDB();
   const store = tx(db, STORE_EXPEDIENTES, 'readonly').objectStore(STORE_EXPEDIENTES);
-  const todos = await reqToPromise(store.getAll());
+  let todos = await reqToPromise(store.getAll());
+  if (!(opciones && opciones.incluirTemporales)) todos = todos.filter(e => !e.temporal);
   todos.sort((a, b) => (b.fechaVerificacion || '').localeCompare(a.fechaVerificacion || ''));
   return todos;
+}
+
+// Borra los expedientes temporales cuya última lectura tiene más de `horas`.
+// «exceptoCid»: el que se está leyendo o mirando ahora, que nunca se borra.
+// Red de seguridad: uno con banderitas no se borra, pasa a Mis expedientes.
+const HORAS_TEMPORAL = 24;
+async function limpiarTemporales(exceptoCid, horas) {
+  const limite = Date.now() - (horas || HORAS_TEMPORAL) * 3600 * 1000;
+  const todos = await listarExpedientes({ incluirTemporales: true });
+  let borrados = 0;
+  for (const e of todos) {
+    if (!e.temporal || e.cid === exceptoCid || e.estado === 'descargando') continue;
+    const t = Date.parse(e.fechaVerificacion || e.fechaDescarga || '') || 0;
+    if (t >= limite) continue;
+    if ((await obtenerMarcadores(e.cid)).length) { await actualizarEstadoExpediente(e.cid, { temporal: false }); continue; }
+    await eliminarExpediente(e.cid); borrados++;
+  }
+  return borrados;
 }
 
 // ─── Búsqueda por número (para no repetir una consulta ya guardada) ───────
@@ -356,7 +384,7 @@ async function eliminarMarcadorPorId(id) {
 // descargados (más completos que los de la vez anterior).
 async function fusionarDuplicadosPorNumero(cid, numero) {
   if (!numero) return 0;
-  const todos = await listarExpedientes();
+  const todos = await listarExpedientes({ incluirTemporales: true });
   // Número normalizado, no texto exacto: el mismo expediente puede venir
   // como "CIV 002425/2026" o "CIV 2425-2026" según de dónde se leyó (y un
   // respaldo importado trae el formato de la PC donde se generó).
@@ -381,7 +409,7 @@ async function fusionarDuplicadosPorNumero(cid, numero) {
 
 export {
   calcularHash, idActuacion, idDeDocumento, fusionarDuplicadosPorNumero,
-  guardarExpediente, obtenerExpediente, listarExpedientes,
+  guardarExpediente, obtenerExpediente, listarExpedientes, limpiarTemporales, HORAS_TEMPORAL,
   normalizarClaveExpediente, buscarExpedientePorNumero,
   actualizarEstadoExpediente, eliminarExpediente,
   guardarDocumento, obtenerDocumentos, contarDocumentos, tamanioExpediente, liberarDocumentos, marcarEliminadasEnSCW, guardarTextosDocumento, guardarMetaDocumento,

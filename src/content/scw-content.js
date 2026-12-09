@@ -41,6 +41,14 @@
       return true;
     }
 
+    if (message.action === 'leerIntervinientes') {
+      (async () => {
+        try { sendResponse({ ok: true, ...(await leerIntervinientesDOM()) }); }
+        catch (e) { sendResponse({ ok: false, error: e.message || String(e) }); }
+      })();
+      return true;
+    }
+
     if (message.action === 'abrirVinculado') {
       (async () => {
         try { sendResponse({ ok: true, ...(await abrirVinculadoDOM(message.expediente)) }); }
@@ -92,6 +100,7 @@
               fecha: a.fecha || '',
               tipo: a.tipo || '',
               descripcion: a.descripcion || '',
+              fojas: a.fojas || '',
               url: urlPdf, urlPdf, urlPublica,
               esHistorica: a.esHistorica || false,
             };
@@ -229,7 +238,9 @@
         await new Promise(r => chrome.runtime.sendMessage({ action: 'bibliotecaEliminar', cid }, r));
         await new Promise(r => chrome.runtime.sendMessage({
           action: 'bibliotecaIniciar', cid, numero: folderName, folderName,
-          caratula: obtenerCaratula(), archivos, vinculados: message.vinculados || []
+          caratula: obtenerCaratula(), archivos, vinculados: message.vinculados || [],
+          intervinientes: message.intervinientes,
+          temporal: message.temporal
         }, r));
 
         // Descarga y guardado en cadena. Antes se bajaba TODO el expediente a
@@ -312,6 +323,7 @@
             fecha: r.archivo.fecha || '',
             tipo: r.archivo.tipo || '',
             descripcion: r.archivo.descripcion || '',
+            fojas: r.archivo.fojas || '',
             esHistorica: r.archivo.esHistorica || false,
             extension: r.archivo.extension || '.pdf',
             urlHiper: r.urlHiper, bufferB64, mime: 'application/pdf', claveTrozos
@@ -569,7 +581,7 @@
       r.push({
         url,
         titulo: sanitizar(`${foja.trim()} - ${fecha} - ${tipo} - ${desc}`),
-        fecha, tipo, descripcion: desc,
+        fecha, tipo, descripcion: desc, fojas: foja.replace(/\s+/g, ''),
         extension: '.pdf',
         esHistorica
       });
@@ -689,7 +701,7 @@
       r.push({
         url,
         titulo: sanitizar(`${extraerTexto(fila,'td:nth-child(6)')} - ${fecha} - ${tipo} - ${desc}`),
-        fecha, tipo, descripcion: desc,
+        fecha, tipo, descripcion: desc, fojas: extraerTexto(fila,'td:nth-child(6)').replace(/\s+/g, ''),
         extension:'.pdf', esHistorica:false
       });
     });
@@ -988,6 +1000,157 @@
     return resultado || { vinculados: [], estado: 'sin-vinculados' };
   }
 
+  // ─── Intervinientes (solapa del SCW) ──────────────────────────────────────
+  // Partes con sus letrados, y fiscales, con el estado del I.E.J. (domicilio
+  // electrónico): constituido (el número, en verde en el SCW) o
+  // "NO CONSTITUIDO" (en rojo). Estructura vista contra el SCW real
+  // (nov. 2026): #expediente:participantsTable tiene una fila rf-dt-r por
+  // parte (TIPO, NOMBRE; la etiqueta "TIPO :" va en un span.sr-only) seguida
+  // de filas rf-cst-r con sus letrados (tipo, nombre, tomo/folio, I.E.J.);
+  // el color sale de la clase de la celda (font-color-green-validation /
+  // font-color-red-validation). #expediente:fiscalesTable: fiscalía,
+  // fiscal, I.E.J. Se lee al final de la consulta, después de las
+  // actuaciones, por lo mismo que Vinculados (el paginador de una solapa
+  // abierta confundía al de actuaciones).
+  const SELECTOR_TABLA_PARTES = '#expediente\\:participantsTable';
+  const SELECTOR_TABLA_FISCALES = '#expediente\\:fiscalesTable';
+  const SELECTOR_CONTENIDO_INTERVINIENTES = '#expediente\\:intervinientesTab';
+
+  function abrirSolapaIntervinientes() {
+    const etiquetas = Array.from(document.querySelectorAll('.rf-tab-lbl'))
+      .filter(el => (el.textContent || '').trim() === 'Intervinientes');
+    for (const el of etiquetas) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) { dispararClickReal(el); return true; }
+    }
+    return false;
+  }
+
+  // Texto de una celda sin la etiqueta de accesibilidad (span.sr-only).
+  function textoCeldaInterviniente(celda) {
+    if (!celda) return '';
+    const copia = celda.cloneNode(true);
+    copia.querySelectorAll('.sr-only').forEach(s => s.remove());
+    return (copia.textContent || '').replace(/\s+/g, ' ').trim();
+  }
+
+  // true = constituido, false = no constituido, null = sin dato.
+  function estadoIEJ(celda, texto) {
+    if (celda && celda.classList.contains('font-color-green-validation')) return true;
+    if (celda && celda.classList.contains('font-color-red-validation')) return false;
+    if (/no\s+constituido/i.test(texto || '')) return false;
+    if (/\d{11}/.test(texto || '')) return true;
+    return null;
+  }
+
+  function leerFilasPartes(partes) {
+    const tabla = document.querySelector(SELECTOR_TABLA_PARTES);
+    if (!tabla) return;
+    let actual = partes.length ? partes[partes.length - 1] : null;
+    for (const fila of tabla.querySelectorAll('tbody tr')) {
+      const celdas = Array.from(fila.cells);
+      if (celdas.length < 2 || /shdr/.test(fila.className)) continue;
+      const iejTexto = textoCeldaInterviniente(celdas[3]);
+      const datos = {
+        tipo: textoCeldaInterviniente(celdas[0]),
+        nombre: textoCeldaInterviniente(celdas[1]),
+        tomoFolio: textoCeldaInterviniente(celdas[2]),
+        iej: iejTexto,
+        constituido: estadoIEJ(celdas[3], iejTexto),
+      };
+      if (!datos.tipo && !datos.nombre) continue;
+      if (fila.classList.contains('rf-cst-r')) {
+        // Letrado de la parte anterior (puede venir al principio de una
+        // página nueva del paginador: queda con la última parte leída).
+        if (!actual) { actual = { tipo: '', nombre: '', tomoFolio: '', iej: '', constituido: null, letrados: [] }; partes.push(actual); }
+        actual.letrados.push(datos);
+      } else {
+        actual = Object.assign(datos, { letrados: [] });
+        partes.push(actual);
+      }
+    }
+  }
+
+  function leerFiscales() {
+    const tabla = document.querySelector(SELECTOR_TABLA_FISCALES);
+    if (!tabla) return [];
+    return Array.from(tabla.querySelectorAll('tbody tr'))
+      .filter(f => f.cells.length >= 2 && !/shdr/.test(f.className))
+      .map(f => {
+        const c = Array.from(f.cells);
+        const iej = textoCeldaInterviniente(c[2]);
+        return { fiscalia: textoCeldaInterviniente(c[0]), fiscal: textoCeldaInterviniente(c[1]), iej, constituido: estadoIEJ(c[2], iej) };
+      })
+      .filter(x => x.fiscalia || x.fiscal);
+  }
+
+  // onclick de la página siguiente del paginador de PARTES, o null si no hay
+  // más. Es el mismo paginador que el de actuaciones (ul.pagination con
+  // li.active y un <a> con RichFaces.ajax en el onclick), pero propio de la
+  // solapa: se toma el que está entre la tabla de partes y la de fiscales.
+  function onclickSiguientePartes() {
+    const tabla = document.querySelector(SELECTOR_TABLA_PARTES);
+    if (!tabla) return null;
+    const fiscales = document.querySelector(SELECTOR_TABLA_FISCALES);
+    const contenedor = document.querySelector(SELECTOR_CONTENIDO_INTERVINIENTES) || document;
+    const paginador = Array.from(contenedor.querySelectorAll('ul.pagination')).find(ul =>
+      (tabla.compareDocumentPosition(ul) & Node.DOCUMENT_POSITION_FOLLOWING || tabla.contains(ul)) &&
+      !(fiscales && (fiscales.compareDocumentPosition(ul) & Node.DOCUMENT_POSITION_FOLLOWING)));
+    const activo = paginador && paginador.querySelector('li.active');
+    const sig = activo && activo.nextElementSibling;
+    const a = sig && sig.querySelector('a');
+    const oc = a && a.getAttribute('onclick') || '';
+    return oc.indexOf('RichFaces') !== -1 ? oc : null;
+  }
+
+  // { partes, fiscales, totalPartes, estado: 'ok'|'sin-datos'|'no-disponible', completo }
+  async function leerIntervinientesDOM() {
+    if (!abrirSolapaIntervinientes()) return { partes: [], fiscales: [], totalPartes: 0, estado: 'no-disponible', completo: true };
+
+    async function esperarTabla(tope) {
+      const inicio = Date.now();
+      while (Date.now() - inicio < tope) {
+        const tabla = document.querySelector(SELECTOR_TABLA_PARTES);
+        if (tabla && tabla.querySelector('tbody tr td')) return true;
+        if (document.querySelector(SELECTOR_CONTENIDO_INTERVINIENTES) && /total de 0 parte/i.test(document.body.innerText || '')) return true;
+        await esperar(300);
+      }
+      return false;
+    }
+    if (!(await esperarTabla(9000))) {
+      abrirSolapaIntervinientes(); // mismo segundo intento que Vinculados
+      if (!(await esperarTabla(10000))) return { partes: [], fiscales: [], totalPartes: 0, estado: 'sin-datos', completo: false };
+    }
+
+    const partes = [];
+    leerFilasPartes(partes);
+    for (let pagina = 2; pagina <= 30; pagina++) {
+      const oc = onclickSiguientePartes();
+      if (!oc) break;
+      const tabla = document.querySelector(SELECTOR_TABLA_PARTES);
+      const antes = tabla ? tabla.querySelector('tbody').innerHTML : '';
+      await ejecutarEnPaginaViaBg(oc);
+      const inicio = Date.now();
+      let cambio = false;
+      while (Date.now() - inicio < 15000) {
+        const t = document.querySelector(SELECTOR_TABLA_PARTES);
+        if (t && t.querySelector('tbody') && t.querySelector('tbody').innerHTML !== antes) { cambio = true; break; }
+        await esperar(300);
+      }
+      if (!cambio) break;
+      leerFilasPartes(partes);
+    }
+
+    const m = (document.body.innerText || '').match(/total de (\d+) parte/i);
+    const totalPartes = m ? Number(m[1]) : partes.length;
+    const fiscales = leerFiscales();
+    return {
+      partes, fiscales, totalPartes,
+      estado: partes.length || fiscales.length ? 'ok' : 'sin-datos',
+      completo: partes.length >= totalPartes,
+    };
+  }
+
   // { cid: '...' } — expediente: ej. 'CIV 013719/2023/1' (los ceros no importan).
   async function abrirVinculadoDOM(expediente) {
     const clave = claveExpediente(expediente);
@@ -1157,6 +1320,179 @@
         chrome.storage.local.set({ pjnHistoricasResult: { ok: false, error: e.message } });
       }
     })();
+  }
+
+  // ─── Vista previa del documento al pasar el mouse ──────────────────────
+  // Como en Infocivil Ebook Lex100 (0.3.23): al dejar el mouse quieto sobre
+  // el botón del documento de una actuación se abre un globo con el PDF, que
+  // se recorre con la rueda. Pasar de largo no pide nada (se espera un
+  // momento), se pide de a uno y lo ya visto queda en memoria mientras esté
+  // abierta la página. En el SCW el documento es el enlace público del
+  // visor (…/scw/viewer.seam?id=…): se baja con download=true, igual que
+  // al leer el expediente. El globo es src/public/vista-previa.html.
+  if (!window.__infocivilVistaPrevia) {
+    window.__infocivilVistaPrevia = true;
+    const ESPERA_VISTA_MS = 600;
+    const CIERRE_VISTA_MS = 400;
+    const MAX_VISTAS_EN_MEMORIA = 8;
+    const MAX_VISTA_PREVIA = 25 * 1048576; // más grande: se abre con el botón
+    const ORIGEN_EXT = new URL(chrome.runtime.getURL('')).origin;
+    const vistasEnMemoria = new Map(); // url → base64 del PDF
+    let globo = null;          // { el, clave, iframe, b64 }
+    let esperaVista = null, cierreVista = null;
+    let colaVista = Promise.resolve();
+
+    // El enlace al visor de una fila de actuaciones (actuales o históricas).
+    const iconoDoc = el => {
+      const a = el && el.closest ? el.closest('a[href*="viewer"]') : null;
+      return a && a.closest('tr') && a.closest('table') ? a : null;
+    };
+
+    const datosDoc = a => {
+      let url = a.getAttribute('href') || '';
+      if (url.indexOf('http') === 0) url = url.replace(/^http:\/\//, 'https://');
+      else url = 'https://scw.pjn.gov.ar' + url;
+      if (url.includes('/scw/viewer') && !url.includes('download=true'))
+        url += (url.includes('?') ? '&' : '?') + 'download=true';
+      // Columnas: 0=botones, 1=oficina, 2=fecha, 3=tipo, 4=descripción, 5=fojas
+      const c = a.closest('tr').querySelectorAll('td');
+      const t = i => limpiarEtiquetaAccesibilidad((c[i] || {}).textContent || '');
+      const fojas = t(5).replace(/\s+/g, '');
+      const titulo = [fojas ? 'fs. ' + fojas : '', t(2), t(3), t(4)].filter(Boolean).join(' · ');
+      return { clave: url, url, titulo };
+    };
+
+    const cerrarVista = () => {
+      clearTimeout(esperaVista); clearTimeout(cierreVista);
+      if (globo) { globo.el.remove(); globo = null; }
+    };
+    const programarCierre = () => {
+      clearTimeout(cierreVista);
+      cierreVista = setTimeout(cerrarVista, CIERRE_VISTA_MS);
+    };
+
+    const armarGlobo = (a, datos) => {
+      cerrarVista();
+      const r = a.getBoundingClientRect();
+      const ancho = Math.min(620, Math.max(320, Math.round(window.innerWidth * 0.42)));
+      const alto = Math.round(window.innerHeight * 0.82);
+      // El botón está a la izquierda de la fila: el globo va a su derecha
+      // (si no entra, a la izquierda).
+      const izq = r.right + 14 + ancho <= window.innerWidth - 8 ? r.right + 14 : Math.max(8, r.left - ancho - 14);
+      const el = document.createElement('div');
+      el.id = 'infocivil-vista-previa';
+      el.style.cssText = 'position:fixed;z-index:2147483001;width:' + ancho + 'px;height:' + alto + 'px;' +
+        'left:' + izq + 'px;top:' + Math.max(8, Math.min(r.top - 60, window.innerHeight - alto - 8)) + 'px;' +
+        'display:flex;flex-direction:column;background:#525659;border:1px solid #2b4040;border-radius:8px;overflow:hidden;' +
+        'box-shadow:0 10px 30px rgba(0,0,0,.45);font:12px/1.35 "Segoe UI",Arial,sans-serif';
+      el.innerHTML = '<div style="display:flex;align-items:center;gap:8px;padding:6px 10px;background:#1f5a5a;color:#fff">' +
+        '<span data-t style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>' +
+        '<button data-x type="button" title="Cerrar (Esc)" style="border:none;background:none;color:#fff;font-size:15px;cursor:pointer;padding:0 2px">✕</button></div>' +
+        '<div data-e style="padding:28px 16px;text-align:center;color:#eee">⏳ Cargando el documento…</div>';
+      el.querySelector('[data-t]').textContent = datos.titulo || 'Documento';
+      el.querySelector('[data-t]').title = datos.titulo || '';
+      el.querySelector('[data-x]').addEventListener('click', cerrarVista);
+      el.addEventListener('mouseenter', () => clearTimeout(cierreVista));
+      el.addEventListener('mouseleave', programarCierre);
+      document.body.appendChild(el);
+      globo = { el, clave: datos.clave, iframe: null, b64: null };
+      return globo;
+    };
+
+    const estadoGlobo = (g, msg, error) => {
+      const e = g.el.querySelector('[data-e]');
+      if (!e) return;
+      e.textContent = msg;
+      e.style.color = error ? '#ffb4ab' : '#eee';
+    };
+
+    const ponerPdf = (g, b64) => {
+      g.b64 = b64;
+      const iframe = document.createElement('iframe');
+      iframe.src = chrome.runtime.getURL('src/public/vista-previa.html');
+      iframe.style.cssText = 'flex:1;width:100%;border:0;background:#525659';
+      g.iframe = iframe;
+      const e = g.el.querySelector('[data-e]');
+      if (e) e.remove();
+      g.el.appendChild(iframe);
+    };
+
+    // La página del globo avisa que está lista: se le pasa el documento.
+    window.addEventListener('message', (e) => {
+      if (!globo || !globo.iframe || e.source !== globo.iframe.contentWindow || e.origin !== ORIGEN_EXT) return;
+      if (e.data && e.data.infocivilVista === 'listo' && globo.b64) {
+        globo.iframe.contentWindow.postMessage({ infocivilVista: 'pdf', b64: globo.b64 }, ORIGEN_EXT);
+      }
+    });
+
+    const bytesABase64 = bytes => {
+      let s = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      return btoa(s);
+    };
+
+    // Un pedido por vez, para no cargar al SCW si se pasa por varias filas.
+    const enCola = fn => {
+      const p = colaVista.then(fn, fn);
+      colaVista = p.catch(() => {});
+      return p;
+    };
+
+    const bajarPdf = async url => {
+      const resp = await fetchConTimeout(url, { credentials: 'include' }, 30000);
+      if (!resp.ok) throw new Error('el SCW respondió ' + resp.status);
+      const bytes = new Uint8Array(await resp.arrayBuffer());
+      // El SCW a veces responde 200 con una página HTML (sesión vencida, error).
+      if (!(bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46))
+        throw new Error('el SCW no devolvió un PDF (puede haber vencido la consulta: volvé a buscar el expediente)');
+      if (bytes.length > MAX_VISTA_PREVIA)
+        throw new Error('es un documento muy grande para la vista previa (' + Math.round(bytes.length / 1048576) + ' MB): abrilo con el botón');
+      return bytesABase64(bytes);
+    };
+
+    // Si la extensión se actualizó o se recargó con esta página abierta, este
+    // script queda desconectado («Extension context invalidated»): la vista
+    // previa no se intenta (como en Lex100 0.3.58).
+    const extensionDesconectada = () => { try { return !(chrome.runtime && chrome.runtime.id); } catch (e) { return true; } };
+
+    const abrirVista = async a => {
+      if (extensionDesconectada()) return;
+      const datos = datosDoc(a);
+      if (globo && globo.clave === datos.clave) return;
+      const g = armarGlobo(a, datos);
+      let b64 = vistasEnMemoria.get(datos.clave);
+      if (!b64) {
+        try {
+          b64 = await enCola(() => (globo === g ? bajarPdf(datos.url) : null));
+        } catch (e) {
+          if (globo === g) estadoGlobo(g, 'No se pudo mostrar: ' + (e && e.message || e), true);
+          return;
+        }
+        if (!b64) return; // se cerró antes de pedirlo
+        vistasEnMemoria.set(datos.clave, b64);
+        while (vistasEnMemoria.size > MAX_VISTAS_EN_MEMORIA) vistasEnMemoria.delete(vistasEnMemoria.keys().next().value);
+      }
+      if (globo === g) ponerPdf(g, b64);
+    };
+
+    document.addEventListener('mouseover', (e) => {
+      const a = iconoDoc(e.target);
+      if (!a) return;
+      clearTimeout(cierreVista);
+      clearTimeout(esperaVista);
+      esperaVista = setTimeout(() => abrirVista(a), ESPERA_VISTA_MS);
+    });
+    document.addEventListener('mouseout', (e) => {
+      const a = iconoDoc(e.target);
+      if (!a || (e.relatedTarget && a.contains(e.relatedTarget))) return;
+      clearTimeout(esperaVista);
+      if (globo) programarCierre();
+    });
+    // Al tocar el botón, el SCW abre el documento como siempre: el globo se cierra.
+    document.addEventListener('click', (e) => {
+      if (globo && !globo.el.contains(e.target)) cerrarVista();
+    }, true);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') cerrarVista(); });
   }
 
 })();
