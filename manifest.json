@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "default_locale": "es",
   "name": "__MSG_extensionName__",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "__MSG_extensionDescription__",
   "minimum_chrome_version": "109",
   "permissions": [
@@ -37,6 +37,9 @@
       "resources": [
         "src/public/vista-previa.html",
         "src/public/vista-previa.js",
+        "src/lib/firma.js",
+        "src/lib/sello-firma.js",
+        "vendor/forge.min.js",
         "vendor/pdf.min.js",
         "vendor/pdf.worker.min.js"
       ],
@@ -59,5 +62,5 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
-  "version_name": "0.3.0 DGN (base 1.22.16)"
+  "version_name": "0.3.1 DGN (base 1.22.17)"
 }

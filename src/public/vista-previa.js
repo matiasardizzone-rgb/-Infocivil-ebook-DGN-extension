@@ -2,9 +2,14 @@
 //
 // Copiado de Infocivil Ebook Lex100 (0.3.23); solo cambia el origen.
 // Esta página va dentro de un <iframe> que arma el content script del
-// SCW al dejar el mouse sobre el botón del documento de una actuación. El content script le
+// SCW al dejar el mouse sobre el botón del documento de una actuación.
+// En el recuadro de la firma se muestra el resultado de la verificación
+// (firma.js) en lugar del "?" que trae dibujado el PDF (como Lex100 0.3.62). El content script le
 // pasa el documento (en base64) con postMessage y acá se dibujan las
 // fojas, una debajo de la otra, a medida que se llega con el scroll.
+
+import { verificarFirmaPDF } from '../lib/firma.js';
+import { recuadrosDeFirma, pintarSellos } from '../lib/sello-firma.js';
 
 (function () {
   'use strict';
@@ -15,6 +20,7 @@
   const estado = document.getElementById('estado');
   const hojas = document.getElementById('hojas');
   let generacion = 0;
+  let promesaFirma = Promise.resolve(null);
 
   function base64ABytes(b64) {
     const s = atob(b64);
@@ -36,6 +42,8 @@
     const c = document.createElement('canvas');
     c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
     await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+    const recuadros = await recuadrosDeFirma(page);
+    if (recuadros.length) pintarSellos(c.getContext('2d'), vp, recuadros, await promesaFirma);
     if (gen !== generacion) return;
     caja.insertBefore(c, caja.firstChild);
   }
@@ -46,8 +54,11 @@
     estado.hidden = false;
     estado.textContent = '⏳ Dibujando…';
     let pdf;
+    const bytes = base64ABytes(b64);
+    // Copia para la verificación: pdf.js se queda con el buffer original.
+    promesaFirma = verificarFirmaPDF(bytes.slice().buffer).catch(() => null);
     try {
-      pdf = await pdfjsLib.getDocument({ data: base64ABytes(b64), isEvalSupported: false, useSystemFonts: true }).promise;
+      pdf = await pdfjsLib.getDocument({ data: bytes, isEvalSupported: false, useSystemFonts: true }).promise;
     } catch (e) {
       estado.textContent = 'No se pudo abrir este PDF: ' + (e && e.message || e);
       return;

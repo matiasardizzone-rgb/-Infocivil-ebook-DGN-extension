@@ -169,7 +169,7 @@
 </header>
 <div class="titulo-pagina">
   <h2>Manual de Infocivil Ebook DGN</h2>
-  <p>Extensión para Chrome, Edge y Firefox que lee las causas vinculadas a tu usuario en el Sistema de Consulta Web (SCW) · versión 0.3.0</p>
+  <p>Extensión para Chrome, Edge y Firefox que lee las causas vinculadas a tu usuario en el Sistema de Consulta Web (SCW) · versión 0.3.1</p>
 </div>
 <div class="resultados" id="resultados" hidden></div>
 <div class="tarjetas">
@@ -403,15 +403,18 @@
       </ul>
     </section>
 
-    <section id="firma" data-temas="firma electronica digital valida verificar firmante emisor certificado">
+    <section id="firma" data-temas="firma electronica digital valida verificar firmante emisor certificado recuadro signature not verified modificado integridad adobe">
       <h2>10. Firma electrónica</h2>
-      <p>Al leer, cada documento muestra en su encabezado el resultado de la verificación de su firma electrónica:</p>
+      <p>Al leer, cada documento muestra en su encabezado el resultado de la <strong>verificación de su firma electrónica</strong>:</p>
       <ul>
-        <li><strong>✅ Firma válida:</strong> al pasar el mouse se ven el firmante y el emisor del certificado.</li>
+        <li><strong>✅ Firma válida:</strong> el certificado es de la cadena del PJN y el documento no cambió desde que se firmó. Al pasar el mouse se ven el firmante y el emisor.</li>
+        <li><strong>❌ Modificado después de firmado:</strong> el certificado es del PJN, pero el documento se alteró después de la firma.</li>
+        <li><strong>⚠️ Revisar firma:</strong> el firmante no es de la cadena del PJN.</li>
         <li><strong>❓ Firma no verificable:</strong> el documento no trae una firma que se pueda comprobar (por ejemplo, un escrito escaneado).</li>
         <li><strong>⏳</strong> mientras se verifica.</li>
       </ul>
-      <p>En el <strong>ZIP</strong>, cada actuación conserva su firma original, intacta. En los PDF unificados las firmas dejan de ser verificables: son una copia de trabajo.</p>
+      <p><strong>El recuadro de la firma</strong> que trae el PDF («Signature Not Verified», con el ? amarillo, que es un dibujo del propio documento) se muestra como en Adobe Reader, con el resultado de esta verificación: tilde verde, cruz roja o ? amarillo. Pasa en el libro y en la vista previa del SCW. La verificación no consulta revocaciones.</p>
+      <p>En el <strong>ZIP</strong>, cada actuación conserva su firma original, intacta y verificable con cualquier lector de PDF. En los PDF unificados las firmas dejan de ser verificables: son una copia de trabajo.</p>
     </section>
 
     <section id="exportar" data-temas="seudonimizado seudonimizar anonimizar daor correspondencias markdown md texto ia inteligencia artificial modelo de lenguaje pdf unificado indice zip epub seleccionadas banderitas remitir otra jurisdiccion descargar imprimir enlaces">

@@ -5,7 +5,8 @@
 
 import * as db from '../lib/db.js';
 import { registrar, instalarCaptura } from '../lib/registro.js';
-import { verificarFirmaPDF } from '../lib/firma.js';
+import { verificarFirmaPDF, VERSION_VERIFICACION } from '../lib/firma.js';
+import { recuadrosDeFirma, pintarSellos } from '../lib/sello-firma.js';
 import { exportarRespaldo, importarRespaldo, tamanioPdfs } from '../lib/respaldo.js';
 import { textoFojas } from '../lib/fojas.js';
 import { buscarEnPaginas, normalizarConMapa, normalizarConsulta, ocurrencias, rangoOriginal, esFojaSinTexto } from '../lib/busqueda.js';
@@ -493,6 +494,7 @@ async function abrirExpediente(cid) {
     reiniciarBusqueda();
     cur = 0;
     firmasPorDoc = docsDb.map(() => null);
+    promesasFirma = new Map();
 
     document.getElementById('expteNum').textContent = expActivo.numero || expActivo.cid;
     // La dirección de esta pestaña dice qué expediente muestra (cid + número
@@ -832,34 +834,47 @@ function avisoApertura(texto) {
   el.style.display = texto ? '' : 'none';
 }
 
+// Verificación de la firma de una actuación, una sola vez (como Lex100
+// 0.3.62): la usan el recorrido en segundo plano y el dibujo de la foja
+// (para el sello sobre el recuadro de la firma). El resultado queda en la
+// base; los guardados con un criterio anterior (solo certificado, sin
+// integridad) se recalculan.
+let promesasFirma = new Map();
+function asegurarFirma(di) {
+  const docs = docsDb, doc = docs[di];
+  if (!doc) return Promise.resolve(null);
+  if (firmasPorDoc[di]) return Promise.resolve(firmasPorDoc[di]);
+  if (promesasFirma.has(doc)) return promesasFirma.get(doc);
+  const p = (async () => {
+    if (doc.firma && doc.firma.estado && doc.firma.estado !== 'error' && doc.firma.version === VERSION_VERIFICACION) {
+      return doc.firma;
+    }
+    try {
+      const r = await verificarFirmaPDF(await doc.blob.arrayBuffer());
+      if (r.estado !== 'error' && doc.id != null) {
+        doc.firma = r;
+        db.guardarMetaDocumento(doc.id, { firma: r }).catch(() => {});
+      }
+      return r;
+    } catch (err) {
+      return { estado: 'error', firmas: [], detalle: err.message };
+    }
+  })().then(r => {
+    if (docsDb === docs) firmasPorDoc[di] = r;
+    return r;
+  });
+  promesasFirma.set(doc, p);
+  return p;
+}
+
 async function verificarFirmasEnSegundoPlano() {
   const generacion = generacionExp, docs = docsDb;
   for (let di = 0; di < docs.length; di++) {
     if (generacion !== generacionExp) return; // se abrió otro expediente
-    const doc = docs[di];
-    // La firma de una actuación guardada no cambia: se verifica una vez y el
-    // resultado queda en la base (se descarta si el documento se vuelve a bajar).
-    if (doc.firma && doc.firma.estado && doc.firma.estado !== 'error') {
-      firmasPorDoc[di] = doc.firma;
-      actualizarBadgeFirma(di);
-      colorearPorFirma(di);
-      continue;
-    }
-    try {
-      const buffer = await doc.blob.arrayBuffer();
-      firmasPorDoc[di] = await verificarFirmaPDF(buffer);
-      if (firmasPorDoc[di].estado !== 'error' && doc.id != null) {
-        doc.firma = firmasPorDoc[di];
-        db.guardarMetaDocumento(doc.id, { firma: firmasPorDoc[di] }).catch(() => {});
-      }
-    } catch (err) {
-      firmasPorDoc[di] = { estado: 'error', firmas: [], detalle: err.message };
-    }
+    await asegurarFirma(di);
     if (generacion !== generacionExp) return;
     // actualizarBadgeFirma ya recorre las hojas visibles (izq. y der.) y
-    // no hace nada si ninguna es de este documento — no hace falta
-    // filtrar acá primero (antes solo miraba la izquierda, y la firma de
-    // la derecha podía quedar sin actualizar).
+    // no hace nada si ninguna es de este documento.
     actualizarBadgeFirma(di);
     colorearPorFirma(di);
   }
@@ -871,9 +886,13 @@ function etiquetaFirma(resultado) {
   if (resultado.estado === 'no_detectable') return { cls: 'bad', texto: '❓ Firma no verificable', title: resultado.detalle };
   if (resultado.estado === 'valida') {
     const f = resultado.firmas[0] || {};
-    return { cls: 'ok', texto: '✅ Firma válida', title: 'Firmante: ' + (f.firmante || '?') + ' · Emisor: ' + (f.emisor || '?') };
+    const integra = (resultado.firmas || []).every(x => x.integridad === 'ok');
+    return { cls: 'ok', texto: integra ? '✅ Firma válida' : '☑️ Certificado del PJN verificado', title: 'Firmante: ' + (f.firmante || '?') + ' · Emisor: ' + (f.emisor || '?') + '. ' + resultado.detalle };
   }
-  if (resultado.estado === 'invalida') return { cls: 'bad', texto: '⚠️ Revisar firma', title: resultado.detalle };
+  if (resultado.estado === 'invalida') {
+    const alterado = (resultado.firmas || []).some(f => f.integridad === 'alterado');
+    return { cls: 'bad', texto: alterado ? '❌ Modificado después de firmado' : '⚠️ Revisar firma', title: resultado.detalle };
+  }
   return { cls: 'bad', texto: '❓ No se pudo verificar', title: resultado.detalle };
 }
 
@@ -956,6 +975,10 @@ async function renderCanvas(idx) {
   const canvas = document.createElement('canvas');
   canvas.width = Math.floor(vpDibujo.width); canvas.height = Math.floor(vpDibujo.height);
   await page.render({ canvasContext: canvas.getContext('2d'), viewport: vpDibujo }).promise;
+  // Recuadro de la firma: en vez del dibujo del PDF (el "?" de "Signature
+  // Not Verified", que pdf.js no valida), el resultado de la verificación.
+  const recuadros = await recuadrosDeFirma(page);
+  if (recuadros.length) pintarSellos(canvas.getContext('2d'), vpDibujo, recuadros, await asegurarFirma(pg.di));
   pg.canvas = canvas;
   pg.anchoCss = Math.floor(vp.width); pg.altoCss = Math.floor(vp.height);
 
