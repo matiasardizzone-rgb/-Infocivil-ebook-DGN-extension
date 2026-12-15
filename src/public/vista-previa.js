@@ -11,16 +11,15 @@
 import { verificarFirmaPDF } from '../lib/firma.js';
 import { recuadrosDeFirma, pintarSellos } from '../lib/sello-firma.js';
 
-// Fuentes y CMaps propios de pdf.js: sin esto, las fuentes no incrustadas
+// Fuentes estándar propias de pdf.js: sin esto, las fuentes no incrustadas
 // (típico de escritos hechos en Word, sobre todo en negrita) se dibujaban con
 // las del sistema y salían caracteres raros, aunque al copiar el texto saliera
-// bien. Con las fuentes de pdf.js se ve igual en Windows, macOS y Linux
-// (como Lex100 0.3.64).
+// bien. Con las fuentes de pdf.js se ve igual en Windows, macOS y Linux.
+// Los CMaps de pdf.js no se incluyen: son para chino, japonés y coreano y no
+// hacen falta para los escritos del fuero (como Lex100 0.3.65).
 const OPCIONES_FUENTES = {
   useSystemFonts: false,
   standardFontDataUrl: chrome.runtime.getURL('vendor/pdfjs/standard_fonts/'),
-  cMapUrl: chrome.runtime.getURL('vendor/pdfjs/cmaps/'),
-  cMapPacked: true,
 };
 
 (function () {

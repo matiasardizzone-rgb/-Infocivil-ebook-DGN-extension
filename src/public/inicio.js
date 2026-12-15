@@ -844,16 +844,15 @@ document.getElementById('btnIndiceHiperWord').addEventListener('click', () => ej
 // puede mostrar páginas de un PDF como contenido de lectura — y buena
 // parte de las actuaciones son escaneos sin texto, así que extraer texto
 // tampoco serviría para todas por igual.
-// Fuentes y CMaps propios de pdf.js: sin esto, las fuentes no incrustadas
+// Fuentes estándar propias de pdf.js: sin esto, las fuentes no incrustadas
 // (típico de escritos hechos en Word, sobre todo en negrita) se dibujaban con
 // las del sistema y salían caracteres raros, aunque al copiar el texto saliera
-// bien. Con las fuentes de pdf.js se ve igual en Windows, macOS y Linux
-// (como Lex100 0.3.64).
+// bien. Con las fuentes de pdf.js se ve igual en Windows, macOS y Linux.
+// Los CMaps de pdf.js no se incluyen: son para chino, japonés y coreano y no
+// hacen falta para los escritos del fuero (como Lex100 0.3.65).
 const OPCIONES_FUENTES_EPUB = {
   useSystemFonts: false,
   standardFontDataUrl: chrome.runtime.getURL('vendor/pdfjs/standard_fonts/'),
-  cMapUrl: chrome.runtime.getURL('vendor/pdfjs/cmaps/'),
-  cMapPacked: true,
 };
 
 async function renderizarPdfComoImagenes(bytes) {

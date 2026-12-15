@@ -11,4 +11,4 @@
 Piso de compatibilidad: Chrome 109. No actualizar PDF.js a 4.x o
 posterior sin probar en Chrome 109 (ver `docs/PUBLICACION.md`).
 
-- `vendor/pdfjs/standard_fonts` y `vendor/pdfjs/cmaps`: de pdfjs-dist 3.11.174 (Apache-2.0; fuentes Foxit y Liberation con sus licencias incluidas en la carpeta).
+- `vendor/pdfjs/standard_fonts`: de pdfjs-dist 3.11.174 (Apache-2.0; fuentes Foxit y Liberation con sus licencias incluidas en la carpeta). Los CMaps de pdfjs-dist no se incluyen (son para chino, japonés y coreano).
