@@ -844,8 +844,20 @@ document.getElementById('btnIndiceHiperWord').addEventListener('click', () => ej
 // puede mostrar páginas de un PDF como contenido de lectura — y buena
 // parte de las actuaciones son escaneos sin texto, así que extraer texto
 // tampoco serviría para todas por igual.
+// Fuentes y CMaps propios de pdf.js: sin esto, las fuentes no incrustadas
+// (típico de escritos hechos en Word, sobre todo en negrita) se dibujaban con
+// las del sistema y salían caracteres raros, aunque al copiar el texto saliera
+// bien. Con las fuentes de pdf.js se ve igual en Windows, macOS y Linux
+// (como Lex100 0.3.64).
+const OPCIONES_FUENTES_EPUB = {
+  useSystemFonts: false,
+  standardFontDataUrl: chrome.runtime.getURL('vendor/pdfjs/standard_fonts/'),
+  cMapUrl: chrome.runtime.getURL('vendor/pdfjs/cmaps/'),
+  cMapPacked: true,
+};
+
 async function renderizarPdfComoImagenes(bytes) {
-  const pdf = await pdfjsLib.getDocument({ data: bytes, isEvalSupported: false, useSystemFonts: true }).promise;
+  const pdf = await pdfjsLib.getDocument({ data: bytes, isEvalSupported: false, ...OPCIONES_FUENTES_EPUB }).promise;
   const imagenes = [];
   for (let i = 1; i <= pdf.numPages; i++) {
     const page = await pdf.getPage(i);

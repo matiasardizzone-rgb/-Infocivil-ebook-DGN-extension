@@ -11,6 +11,18 @@
 import { verificarFirmaPDF } from '../lib/firma.js';
 import { recuadrosDeFirma, pintarSellos } from '../lib/sello-firma.js';
 
+// Fuentes y CMaps propios de pdf.js: sin esto, las fuentes no incrustadas
+// (típico de escritos hechos en Word, sobre todo en negrita) se dibujaban con
+// las del sistema y salían caracteres raros, aunque al copiar el texto saliera
+// bien. Con las fuentes de pdf.js se ve igual en Windows, macOS y Linux
+// (como Lex100 0.3.64).
+const OPCIONES_FUENTES = {
+  useSystemFonts: false,
+  standardFontDataUrl: chrome.runtime.getURL('vendor/pdfjs/standard_fonts/'),
+  cMapUrl: chrome.runtime.getURL('vendor/pdfjs/cmaps/'),
+  cMapPacked: true,
+};
+
 (function () {
   'use strict';
 
@@ -58,7 +70,7 @@ import { recuadrosDeFirma, pintarSellos } from '../lib/sello-firma.js';
     // Copia para la verificación: pdf.js se queda con el buffer original.
     promesaFirma = verificarFirmaPDF(bytes.slice().buffer).catch(() => null);
     try {
-      pdf = await pdfjsLib.getDocument({ data: bytes, isEvalSupported: false, useSystemFonts: true }).promise;
+      pdf = await pdfjsLib.getDocument({ data: bytes, isEvalSupported: false, ...OPCIONES_FUENTES }).promise;
     } catch (e) {
       estado.textContent = 'No se pudo abrir este PDF: ' + (e && e.message || e);
       return;

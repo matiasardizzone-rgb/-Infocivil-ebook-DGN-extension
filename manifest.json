@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "default_locale": "es",
   "name": "__MSG_extensionName__",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "__MSG_extensionDescription__",
   "minimum_chrome_version": "109",
   "permissions": [
@@ -41,7 +41,8 @@
         "src/lib/sello-firma.js",
         "vendor/forge.min.js",
         "vendor/pdf.min.js",
-        "vendor/pdf.worker.min.js"
+        "vendor/pdf.worker.min.js",
+        "vendor/pdfjs/*"
       ],
       "matches": [
         "https://scw.pjn.gov.ar/*"
@@ -62,5 +63,5 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
-  "version_name": "0.3.1 DGN (base 1.22.17)"
+  "version_name": "0.3.2 DGN (base 1.22.18)"
 }

@@ -13,6 +13,18 @@ import { buscarEnPaginas, normalizarConMapa, normalizarConsulta, ocurrencias, ra
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('vendor/pdf.worker.min.js');
 
+// Fuentes y CMaps propios de pdf.js: sin esto, las fuentes no incrustadas
+// (típico de escritos hechos en Word, sobre todo en negrita) se dibujaban con
+// las del sistema y salían caracteres raros, aunque al copiar el texto saliera
+// bien. Con las fuentes de pdf.js se ve igual en Windows, macOS y Linux
+// (como Lex100 0.3.64).
+const OPCIONES_FUENTES = {
+  useSystemFonts: false,
+  standardFontDataUrl: chrome.runtime.getURL('vendor/pdfjs/standard_fonts/'),
+  cMapUrl: chrome.runtime.getURL('vendor/pdfjs/cmaps/'),
+  cMapPacked: true,
+};
+
 // Registro técnico local: errores no atrapados de esta pantalla. Los errores
 // que se le muestran al usuario se registran donde ocurren, sin títulos de
 // actuaciones (pueden traer nombres de partes).
@@ -455,7 +467,7 @@ async function abrirExpediente(cid) {
           const di = faltan[sig++], doc = docsDb[di];
           try {
             const buffer = await doc.blob.arrayBuffer();
-            const pdf = await pdfjsLib.getDocument({ data: buffer, isEvalSupported: false, useSystemFonts: true }).promise;
+            const pdf = await pdfjsLib.getDocument({ data: buffer, isEvalSupported: false, ...OPCIONES_FUENTES }).promise;
             paginasPorDoc[di] = pdf.numPages;
             doc.numPaginas = pdf.numPages;
             pdf.destroy();
@@ -803,7 +815,7 @@ function obtenerPdf(di) {
   p = (async () => {
     if (!doc || !doc.blob) throw new Error('sin contenido guardado');
     const buffer = await doc.blob.arrayBuffer();
-    return pdfjsLib.getDocument({ data: buffer, isEvalSupported: false, useSystemFonts: true }).promise;
+    return pdfjsLib.getDocument({ data: buffer, isEvalSupported: false, ...OPCIONES_FUENTES }).promise;
   })();
   cachePdf.set(di, p);
   p.catch(() => { if (cachePdf.get(di) === p) cachePdf.delete(di); });
