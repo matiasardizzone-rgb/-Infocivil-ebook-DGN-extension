@@ -1368,6 +1368,9 @@
     };
     const programarCierre = () => {
       clearTimeout(cierreVista);
+      // Si se está seleccionando texto en la vista previa, el globo queda
+      // abierto hasta cerrarlo (✕, Esc o clic afuera).
+      if (globo && globo.fijo) return;
       cierreVista = setTimeout(cerrarVista, CIERRE_VISTA_MS);
     };
 
@@ -1420,6 +1423,7 @@
     // La página del globo avisa que está lista: se le pasa el documento.
     window.addEventListener('message', (e) => {
       if (!globo || !globo.iframe || e.source !== globo.iframe.contentWindow || e.origin !== ORIGEN_EXT) return;
+      if (e.data && e.data.infocivilVista === 'fijar') { globo.fijo = true; clearTimeout(cierreVista); return; }
       if (e.data && e.data.infocivilVista === 'listo' && globo.b64) {
         globo.iframe.contentWindow.postMessage({ infocivilVista: 'pdf', b64: globo.b64 }, ORIGEN_EXT);
       }
